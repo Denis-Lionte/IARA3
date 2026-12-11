@@ -307,7 +307,6 @@ export class BiodiversityViewer {
       this.controls.enabled = false;
       this.groundDisc.visible = false;
       this.stageGroup.visible = false;
-      this.stageGroup.scale.setScalar(0.28);
 
       // Align Three.js camera with POSIT camera frame (at origin looking down -Z)
       this.camera.position.set(0, 0, 0);

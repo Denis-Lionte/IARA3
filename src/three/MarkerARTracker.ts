@@ -118,6 +118,7 @@ export class MarkerARTracker {
   private smoothedPos = new THREE.Vector3();
   private smoothedQuat = new THREE.Quaternion();
   private uprightOffset = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
+  private calibratedScale = 0.28;
 
   // Gyroscope state
   private gyroActive = false;
@@ -246,6 +247,7 @@ export class MarkerARTracker {
     if (this.poseLocked && this.hasValidPose) {
       targetGroup.position.copy(this.smoothedPos);
       targetGroup.quaternion.copy(this.smoothedQuat);
+      targetGroup.scale.setScalar(this.calibratedScale);
       return true;
     }
 
@@ -287,6 +289,10 @@ export class MarkerARTracker {
         if (!this.hasValidPose) {
           this.smoothedPos.copy(rawPos);
           this.smoothedQuat.copy(rawQuat);
+          // Calibrate scale at acquisition so initial apparent size is independent of QR print/screen size,
+          // while subsequent zoom/size responds purely to camera distance relative to the QR.
+          const z0 = Math.max(0.25, Math.abs(rawPos.z));
+          this.calibratedScale = THREE.MathUtils.clamp(0.26 * z0, 0.08, 1.4);
           this.hasValidPose = true;
           this.outlierCount = 0;
         } else {
@@ -314,6 +320,7 @@ export class MarkerARTracker {
 
         targetGroup.position.copy(this.smoothedPos);
         targetGroup.quaternion.copy(this.smoothedQuat);
+        targetGroup.scale.setScalar(this.calibratedScale);
         return true;
       }
     }
@@ -321,7 +328,13 @@ export class MarkerARTracker {
     if (this.hasValidPose && now - this.lastSeenTime < this.holdDurationMs) {
       targetGroup.position.copy(this.smoothedPos);
       targetGroup.quaternion.copy(this.smoothedQuat);
+      targetGroup.scale.setScalar(this.calibratedScale);
       return true;
+    }
+
+    if (this.hasValidPose && now - this.lastSeenTime >= this.holdDurationMs) {
+      // Allow re-calibration if marker was lost past the hold window
+      this.hasValidPose = false;
     }
 
     if (this.lastMarkerId !== null) {
