@@ -6,11 +6,13 @@ import { LibraryDrawer } from './components/LibraryDrawer';
 import { ViewerControls } from './components/ViewerControls';
 import { HotspotOverlay } from './components/HotspotOverlay';
 import { InfoPanel } from './components/InfoPanel';
+import { MarkerCardModal } from './components/MarkerCardModal';
 
 const SPECIES_LIST = speciesData as unknown as SpeciesEntry[];
 
 export function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewerRef = useRef<BiodiversityViewer | null>(null);
 
   const [filter, setFilter] = useState<Kingdom | 'All'>('All');
@@ -24,7 +26,10 @@ export function App() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [arActive, setArActive] = useState<boolean>(false);
+  const [arTracking, setArTracking] = useState<boolean>(false);
+  const [arPoseLocked, setArPoseLocked] = useState<boolean>(false);
   const [arNotice, setArNotice] = useState<string | null>(null);
+  const [markerModalOpen, setMarkerModalOpen] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
 
   const activeHotspots = useMemo(() => {
@@ -35,16 +40,18 @@ export function App() {
   }, [selectedSpecies, sceneMode, viewMode]);
 
   useEffect(() => {
-    if (!viewportRef.current) return;
+    if (!viewportRef.current || !videoRef.current) return;
 
-    const viewer = new BiodiversityViewer(viewportRef.current, {
+    const viewer = new BiodiversityViewer(viewportRef.current, videoRef.current, {
       onHotspotsProjected: (pins) => setProjectedPins(pins),
       onLoadingChange: (isLoading) => setLoading(isLoading),
       onError: (msg) => setErrorMsg(msg),
       onARStateChange: (active, message) => {
         setArActive(active);
+        if (!active) setArPoseLocked(false);
         if (message) setArNotice(message);
-      }
+      },
+      onARTrackingChange: (tracking) => setArTracking(tracking)
     });
 
     viewerRef.current = viewer;
@@ -127,16 +134,29 @@ export function App() {
             cutawayAmount={cutawayAmount}
             showPins={showPins}
             arActive={arActive}
+            arPoseLocked={arPoseLocked}
             onViewModeChange={handleViewModeChange}
             onCutawayAmountChange={handleCutawayChange}
             onTogglePins={() => setShowPins((v) => !v)}
             onToggleAR={() => viewerRef.current?.toggleAR()}
+            onToggleARLock={() => {
+              const next = !arPoseLocked;
+              setArPoseLocked(next);
+              viewerRef.current?.setARPoseLocked(next);
+            }}
+            onOpenMarkerCard={() => setMarkerModalOpen(true)}
             onResetView={() => viewerRef.current?.resetView()}
             onBackToOrganism={handleBackToOrganism}
           />
         </div>
 
         <div className="canvas-wrapper">
+          <video
+            ref={videoRef}
+            className={`ar-camera-feed ${arActive ? 'visible' : ''}`}
+            playsInline
+            muted
+          />
           <div ref={viewportRef} className="three-canvas-host" />
           <HotspotOverlay
             hotspots={activeHotspots}
@@ -145,6 +165,19 @@ export function App() {
             visible={showPins && !loading}
             onSelectHotspot={handleSelectHotspot}
           />
+
+          {arActive && (
+            <div className={`ar-tracking-pill ${arTracking || arPoseLocked ? 'locked' : ''}`}>
+              <span className="track-dot" />
+              <span>
+                {arPoseLocked
+                  ? 'Pose Locked'
+                  : arTracking
+                    ? 'Marker Pinned (Stable)'
+                    : 'Scanning for Marker Card...'}
+              </span>
+            </div>
+          )}
 
           {loading && (
             <div className="status-overlay" role="status">
@@ -180,6 +213,8 @@ export function App() {
         onOpenCellView={handleOpenCellView}
         onBackToOrganism={handleBackToOrganism}
       />
+
+      <MarkerCardModal open={markerModalOpen} onClose={() => setMarkerModalOpen(false)} />
     </div>
   );
 }

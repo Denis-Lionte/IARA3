@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, Eye, EyeOff, Layers, RotateCcw, Scissors } from 'lucide-react';
+import { ArrowLeft, Camera, Eye, EyeOff, Layers, Lock, QrCode, RotateCcw, Scissors, Unlock } from 'lucide-react';
 import { SceneMode, ViewMode } from '../types/species';
 
 interface ViewerControlsProps {
@@ -7,10 +7,13 @@ interface ViewerControlsProps {
   cutawayAmount: number;
   showPins: boolean;
   arActive: boolean;
+  arPoseLocked: boolean;
   onViewModeChange: (mode: ViewMode) => void;
   onCutawayAmountChange: (val: number) => void;
   onTogglePins: () => void;
   onToggleAR: () => void;
+  onToggleARLock: () => void;
+  onOpenMarkerCard: () => void;
   onResetView: () => void;
   onBackToOrganism: () => void;
 }
@@ -21,10 +24,13 @@ export function ViewerControls({
   cutawayAmount,
   showPins,
   arActive,
+  arPoseLocked,
   onViewModeChange,
   onCutawayAmountChange,
   onTogglePins,
   onToggleAR,
+  onToggleARLock,
+  onOpenMarkerCard,
   onResetView,
   onBackToOrganism
 }: ViewerControlsProps) {
@@ -85,15 +91,39 @@ export function ViewerControls({
           <span>{showPins ? 'Pins On' : 'Pins Off'}</span>
         </button>
 
+        {!arActive && (
+          <button
+            type="button"
+            className="ctrl-btn"
+            onClick={onResetView}
+            title="Reset camera view"
+          >
+            <RotateCcw size={16} />
+            <span>Reset</span>
+          </button>
+        )}
+
         <button
           type="button"
           className="ctrl-btn"
-          onClick={onResetView}
-          title="Reset camera view"
+          onClick={onOpenMarkerCard}
+          title="View or print AR Marker Card"
         >
-          <RotateCcw size={16} />
-          <span>Reset</span>
+          <QrCode size={16} />
+          <span>Marker Card</span>
         </button>
+
+        {arActive && (
+          <button
+            type="button"
+            className={`ctrl-btn ${arPoseLocked ? 'active' : ''}`}
+            onClick={onToggleARLock}
+            title="Freeze or unfreeze pinned 3D model"
+          >
+            {arPoseLocked ? <Lock size={16} /> : <Unlock size={16} />}
+            <span>{arPoseLocked ? 'Locked' : 'Lock Pin'}</span>
+          </button>
+        )}
 
         <button
           type="button"

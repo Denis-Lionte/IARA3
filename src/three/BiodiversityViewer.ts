@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Hotspot, SceneMode, SpeciesEntry, ViewMode } from '../types/species';
 import { createInternalAnatomyGroup } from './internalAnatomy';
 import { createCellularCrossSection } from './cellularModels';
+import { MarkerARTracker } from './MarkerARTracker';
 
 export interface ProjectedHotspot {
   id: string;
@@ -18,6 +19,7 @@ export interface ViewerCallbacks {
   onLoadingChange: (loading: boolean) => void;
   onError: (msg: string | null) => void;
   onARStateChange: (active: boolean, message?: string) => void;
+  onARTrackingChange?: (tracking: boolean, markerId: number | null) => void;
 }
 
 export class BiodiversityViewer {
@@ -50,11 +52,18 @@ export class BiodiversityViewer {
   private reticle: THREE.Mesh;
   private hitTestSource: XRHitTestSource | null = null;
   private placedInAR = false;
+  private markerTracker: MarkerARTracker | null = null;
+  private markerARActive = false;
   private disposed = false;
 
-  constructor(container: HTMLElement, callbacks: ViewerCallbacks) {
+  constructor(container: HTMLElement, videoEl: HTMLVideoElement, callbacks: ViewerCallbacks) {
     this.container = container;
     this.callbacks = callbacks;
+    this.markerTracker = new MarkerARTracker(videoEl, {
+      onTrackingChange: (tracking, markerId) => {
+        this.callbacks.onARTrackingChange?.(tracking, markerId);
+      }
+    });
 
     this.scene = new THREE.Scene();
     const width = container.clientWidth || 800;
@@ -274,67 +283,61 @@ export class BiodiversityViewer {
     this.controls.update();
   }
 
+  public setARPoseLocked(locked: boolean): void {
+    this.markerTracker?.setPoseLocked(locked);
+  }
+
   public async toggleAR(): Promise<void> {
+    if (this.markerARActive) {
+      this.stopMarkerAR();
+      return;
+    }
+
     if (this.xrSession) {
       await this.xrSession.end();
       return;
     }
 
-    if (!('xr' in navigator) || !navigator.xr) {
-      this.callbacks.onARStateChange(
-        false,
-        'WebXR is not available in this browser. Use a WebXR-capable mobile browser over HTTPS, or explore in interactive 3D mode.'
-      );
-      return;
-    }
+    if (!this.markerTracker) return;
 
     try {
-      const supported = await navigator.xr.isSessionSupported('immersive-ar');
-      if (!supported) {
-        this.callbacks.onARStateChange(
-          false,
-          'AR mode requires a supported mobile AR device (Android ARCore / WebXR) over HTTPS. Continuing in 3D viewer.'
-        );
-        return;
-      }
-
-      const session = await navigator.xr.requestSession('immersive-ar', {
-        requiredFeatures: ['hit-test'],
-        optionalFeatures: ['dom-overlay'],
-        domOverlay: { root: this.container.parentElement || document.body }
-      });
-
-      this.xrSession = session;
-      this.placedInAR = false;
+      await this.markerTracker.start();
+      this.markerARActive = true;
+      this.controls.enabled = false;
       this.groundDisc.visible = false;
-      this.stageGroup.scale.setScalar(0.35);
+      this.stageGroup.visible = false;
+      this.stageGroup.scale.setScalar(0.28);
 
-      const refSpace = await session.requestReferenceSpace('viewer');
-      this.hitTestSource = (await session.requestHitTestSource?.({ space: refSpace })) ?? null;
+      // Align Three.js camera with POSIT camera frame (at origin looking down -Z)
+      this.camera.position.set(0, 0, 0);
+      this.camera.quaternion.identity();
+      this.camera.fov = 45;
+      this.camera.updateProjectionMatrix();
 
-      session.addEventListener('select', () => {
-        if (this.reticle.visible) {
-          this.stageGroup.position.setFromMatrixPosition(this.reticle.matrix);
-          this.placedInAR = true;
-        }
-      });
-
-      session.addEventListener('end', () => {
-        this.xrSession = null;
-        this.hitTestSource = null;
-        this.reticle.visible = false;
-        this.groundDisc.visible = true;
-        this.stageGroup.position.set(0, 0, 0);
-        this.stageGroup.scale.setScalar(1);
-        this.callbacks.onARStateChange(false);
-      });
-
-      await this.renderer.xr.setSession(session);
-      this.callbacks.onARStateChange(true, 'Tap a detected surface to place the specimen.');
+      this.callbacks.onARStateChange(
+        true,
+        'Point your camera at the BioExplorer Marker Card to pin the specimen.'
+      );
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to start WebXR AR session.';
+      const msg = err instanceof Error ? err.message : 'Unable to access camera for Marker AR.';
       this.callbacks.onARStateChange(false, msg);
     }
+  }
+
+  private stopMarkerAR(): void {
+    this.markerTracker?.stop();
+    this.markerARActive = false;
+    this.controls.enabled = true;
+    this.groundDisc.visible = true;
+    this.stageGroup.visible = true;
+    this.stageGroup.position.set(0, 0, 0);
+    this.stageGroup.quaternion.identity();
+    this.stageGroup.scale.setScalar(1);
+    this.camera.fov = 44;
+    this.camera.updateProjectionMatrix();
+    this.resetView();
+    this.callbacks.onARTrackingChange?.(false, null);
+    this.callbacks.onARStateChange(false);
   }
 
   private applyViewAndCutaway(): void {
@@ -417,7 +420,10 @@ export class BiodiversityViewer {
   private renderLoop(frame?: XRFrame): void {
     if (this.disposed) return;
 
-    if (this.xrSession && frame && this.hitTestSource && !this.placedInAR) {
+    if (this.markerARActive && this.markerTracker) {
+      const visible = this.markerTracker.update(this.stageGroup);
+      this.stageGroup.visible = visible;
+    } else if (this.xrSession && frame && this.hitTestSource && !this.placedInAR) {
       const refSpace = this.renderer.xr.getReferenceSpace();
       if (refSpace) {
         const hitResults = frame.getHitTestResults(this.hitTestSource);
@@ -467,6 +473,7 @@ export class BiodiversityViewer {
 
   public dispose(): void {
     this.disposed = true;
+    this.markerTracker?.stop();
     this.resizeObserver.disconnect();
     this.renderer.setAnimationLoop(null);
     this.controls.dispose();
