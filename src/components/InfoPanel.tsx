@@ -1,4 +1,4 @@
-import { Microscope, Sparkles, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, Microscope, Sparkles, X } from 'lucide-react';
 import { Hotspot, SceneMode, SpeciesEntry, ViewMode } from '../types/species';
 
 interface InfoPanelProps {
@@ -7,6 +7,8 @@ interface InfoPanelProps {
   viewMode: ViewMode;
   selectedHotspot: Hotspot | null;
   hotspots: Hotspot[];
+  mobileExpanded: boolean;
+  onToggleMobileExpand: () => void;
   onSelectHotspot: (h: Hotspot) => void;
   onClearHotspot: () => void;
   onOpenCellView: () => void;
@@ -19,13 +21,38 @@ export function InfoPanel({
   viewMode,
   selectedHotspot,
   hotspots,
+  mobileExpanded,
+  onToggleMobileExpand,
   onSelectHotspot,
   onClearHotspot,
   onOpenCellView,
   onBackToOrganism
 }: InfoPanelProps) {
+  const titleText = selectedHotspot
+    ? selectedHotspot.label
+    : sceneMode === 'cell'
+      ? species.cellModel.title
+      : species.commonName;
+
   return (
-    <section className="info-panel" aria-label="Specimen Information">
+    <section
+      className={`info-panel ${mobileExpanded ? 'expanded' : 'collapsed'}`}
+      aria-label="Specimen Information"
+    >
+      <button
+        type="button"
+        className="mobile-sheet-handle"
+        onClick={onToggleMobileExpand}
+        aria-expanded={mobileExpanded}
+      >
+        <div className="handle-title">
+          <span className="handle-dot" style={{ background: species.accentColor }} />
+          <strong>{titleText}</strong>
+          {!mobileExpanded && <span className="handle-hint">Tap for details</span>}
+        </div>
+        {mobileExpanded ? <ChevronDown size={18} /> : <ChevronUp size={18} />}
+      </button>
+
       {selectedHotspot ? (
         <div className="info-card">
           <div className="info-header">

@@ -26,12 +26,13 @@ export function App() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [arActive, setArActive] = useState<boolean>(false);
-  const [arTracking, setArTracking] = useState<boolean>(false);
+  const [arTrackedIds, setArTrackedIds] = useState<number[]>([]);
   const [arGyroActive, setArGyroActive] = useState<boolean>(false);
   const [arPoseLocked, setArPoseLocked] = useState<boolean>(false);
   const [arNotice, setArNotice] = useState<string | null>(null);
   const [markerModalOpen, setMarkerModalOpen] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+  const [mobileInfoExpanded, setMobileInfoExpanded] = useState<boolean>(false);
 
   const activeHotspots = useMemo(() => {
     if (sceneMode === 'cell') {
@@ -50,14 +51,16 @@ export function App() {
       onARStateChange: (active, message) => {
         setArActive(active);
         if (!active) setArPoseLocked(false);
+        if (active) setMobileInfoExpanded(false);
         if (message) setArNotice(message);
       },
-      onARTrackingChange: (tracking, _markerId, gyroActive) => {
-        setArTracking(tracking);
+      onARTrackingChange: (trackedIds, gyroActive) => {
+        setArTrackedIds(trackedIds);
         setArGyroActive(gyroActive);
       }
     });
 
+    viewer.setSpeciesCatalog(SPECIES_LIST);
     viewerRef.current = viewer;
     return () => {
       viewer.dispose();
@@ -90,6 +93,7 @@ export function App() {
 
   const handleSelectHotspot = useCallback((hotspot: Hotspot) => {
     setSelectedHotspot(hotspot);
+    setMobileInfoExpanded(true);
     viewerRef.current?.setSelectedMeshId(hotspot.meshId ?? null);
   }, []);
 
@@ -124,6 +128,15 @@ export function App() {
 
       <main className="stage-container">
         <div className="stage-header">
+          <button
+            type="button"
+            className="mobile-species-trigger mobile-only"
+            onClick={() => setDrawerOpen((v) => !v)}
+          >
+            <span className="kingdom-dot" style={{ background: selectedSpecies.accentColor }} />
+            <span>{selectedSpecies.commonName.split(' (')[0]} ▾</span>
+          </button>
+
           <div className="specimen-badge" style={{ '--accent': selectedSpecies.accentColor } as React.CSSProperties}>
             <span className="kingdom-dot" />
             <div>
@@ -171,16 +184,14 @@ export function App() {
           />
 
           {arActive && (
-            <div className={`ar-tracking-pill ${arTracking || arPoseLocked ? 'locked' : ''}`}>
+            <div className={`ar-tracking-pill ${arTrackedIds.length > 0 || arPoseLocked ? 'locked' : ''}`}>
               <span className="track-dot" />
               <span>
                 {arPoseLocked
                   ? 'Pose Locked'
-                  : arTracking
-                    ? arGyroActive
-                      ? 'Gyro + Marker Pinned (Upright)'
-                      : 'Marker Pinned (Stable)'
-                    : 'Scanning for Marker Card...'}
+                  : arTrackedIds.length > 0
+                    ? `${arTrackedIds.length} Pinned${arGyroActive ? ' (Gyro Upright)' : ''}`
+                    : 'Scanning for Marker Cards...'}
               </span>
             </div>
           )}
@@ -214,6 +225,8 @@ export function App() {
         viewMode={viewMode}
         selectedHotspot={selectedHotspot}
         hotspots={activeHotspots}
+        mobileExpanded={mobileInfoExpanded}
+        onToggleMobileExpand={() => setMobileInfoExpanded((v) => !v)}
         onSelectHotspot={handleSelectHotspot}
         onClearHotspot={handleClearHotspot}
         onOpenCellView={handleOpenCellView}

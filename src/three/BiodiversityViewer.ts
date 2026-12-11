@@ -19,7 +19,7 @@ export interface ViewerCallbacks {
   onLoadingChange: (loading: boolean) => void;
   onError: (msg: string | null) => void;
   onARStateChange: (active: boolean, message?: string) => void;
-  onARTrackingChange?: (tracking: boolean, markerId: number | null, gyroActive: boolean) => void;
+  onARTrackingChange?: (trackedIds: number[], gyroActive: boolean) => void;
 }
 
 export class BiodiversityViewer {
@@ -32,6 +32,9 @@ export class BiodiversityViewer {
   private resizeObserver: ResizeObserver;
 
   private stageGroup = new THREE.Group();
+  private arMultiGroup = new THREE.Group();
+  private arSpecimenCache = new Map<string, THREE.Group>();
+  private speciesCatalog: SpeciesEntry[] = [];
   private outerShellGroup: THREE.Group | null = null;
   private internalAnatomyGroup: THREE.Group | null = null;
   private cellGroup: THREE.Group | null = null;
@@ -60,8 +63,8 @@ export class BiodiversityViewer {
     this.container = container;
     this.callbacks = callbacks;
     this.markerTracker = new MarkerARTracker(videoEl, {
-      onTrackingChange: (tracking, markerId, gyroActive) => {
-        this.callbacks.onARTrackingChange?.(tracking, markerId, gyroActive);
+      onTrackingChange: (trackedIds, gyroActive) => {
+        this.callbacks.onARTrackingChange?.(trackedIds, gyroActive);
       }
     });
 
@@ -117,6 +120,8 @@ export class BiodiversityViewer {
     this.scene.add(this.reticle);
 
     this.scene.add(this.stageGroup);
+    this.arMultiGroup.visible = false;
+    this.scene.add(this.arMultiGroup);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -270,17 +275,46 @@ export class BiodiversityViewer {
   }
 
   public resetView(): void {
+    const portraitBoost = this.camera.aspect < 0.8 ? 1.48 : 1.0;
     if (this.sceneMode === 'cell') {
-      this.camera.position.set(1.25, 1.35, 1.75);
+      this.camera.position.set(1.25 * portraitBoost, 1.35 * portraitBoost, 1.75 * portraitBoost);
       this.controls.target.set(0, 0.36, 0);
     } else if (this.currentSpecies?.id === 'common-frog') {
-      this.camera.position.set(1.05, 1.2, 1.35);
+      this.camera.position.set(1.05 * portraitBoost, 1.2 * portraitBoost, 1.35 * portraitBoost);
       this.controls.target.set(0, 0.2, 0);
     } else {
-      this.camera.position.set(1.45, 1.25, 2.05);
+      this.camera.position.set(1.45 * portraitBoost, 1.25 * portraitBoost, 2.05 * portraitBoost);
       this.controls.target.set(0, 0.65, 0);
     }
     this.controls.update();
+  }
+
+  public setSpeciesCatalog(list: SpeciesEntry[]): void {
+    this.speciesCatalog = list;
+  }
+
+  private async preloadARSpecimens(): Promise<void> {
+    const list = this.speciesCatalog.length > 0
+      ? this.speciesCatalog
+      : this.currentSpecies
+        ? [this.currentSpecies]
+        : [];
+
+    await Promise.all(
+      list.map(async (sp) => {
+        if (this.arSpecimenCache.has(sp.id)) return;
+        const modelUrl = sp.organismModel.url.startsWith('/')
+          ? `${import.meta.env.BASE_URL}${sp.organismModel.url.slice(1)}`
+          : sp.organismModel.url;
+        const gltf = await this.loader.loadAsync(modelUrl);
+        if (this.disposed) return;
+        const root = gltf.scene;
+        this.normalizeModel(root, sp);
+        root.visible = false;
+        this.arSpecimenCache.set(sp.id, root);
+        this.arMultiGroup.add(root);
+      })
+    );
   }
 
   public setARPoseLocked(locked: boolean): void {
@@ -302,11 +336,12 @@ export class BiodiversityViewer {
 
     try {
       await this.markerTracker.requestGyroscopePermission();
-      await this.markerTracker.start();
+      await Promise.all([this.markerTracker.start(), this.preloadARSpecimens()]);
       this.markerARActive = true;
       this.controls.enabled = false;
       this.groundDisc.visible = false;
       this.stageGroup.visible = false;
+      this.arMultiGroup.visible = true;
 
       // Align Three.js camera with POSIT camera frame (at origin looking down -Z)
       this.camera.position.set(0, 0, 0);
@@ -330,13 +365,17 @@ export class BiodiversityViewer {
     this.controls.enabled = true;
     this.groundDisc.visible = true;
     this.stageGroup.visible = true;
+    this.arMultiGroup.visible = false;
+    for (const grp of this.arSpecimenCache.values()) {
+      grp.visible = false;
+    }
     this.stageGroup.position.set(0, 0, 0);
     this.stageGroup.quaternion.identity();
     this.stageGroup.scale.setScalar(1);
     this.camera.fov = 44;
     this.camera.updateProjectionMatrix();
     this.resetView();
-    this.callbacks.onARTrackingChange?.(false, null, false);
+    this.callbacks.onARTrackingChange?.([], false);
     this.callbacks.onARStateChange(false);
   }
 
@@ -421,8 +460,26 @@ export class BiodiversityViewer {
     if (this.disposed) return;
 
     if (this.markerARActive && this.markerTracker) {
-      const visible = this.markerTracker.update(this.stageGroup);
-      this.stageGroup.visible = visible;
+      const poses = this.markerTracker.updateMulti();
+      for (const grp of this.arSpecimenCache.values()) {
+        grp.visible = false;
+      }
+      const assignedSpecies = new Set<string>();
+      for (const pose of poses) {
+        const sp =
+          this.speciesCatalog[pose.markerId] ??
+          this.currentSpecies ??
+          this.speciesCatalog[0];
+        if (!sp || assignedSpecies.has(sp.id)) continue;
+        assignedSpecies.add(sp.id);
+        const grp = this.arSpecimenCache.get(sp.id);
+        if (grp) {
+          grp.visible = true;
+          grp.position.copy(pose.position);
+          grp.quaternion.copy(pose.quaternion);
+          grp.scale.setScalar(pose.scale);
+        }
+      }
     } else if (this.xrSession && frame && this.hitTestSource && !this.placedInAR) {
       const refSpace = this.renderer.xr.getReferenceSpace();
       if (refSpace) {
