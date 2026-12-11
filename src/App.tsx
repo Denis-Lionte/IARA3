@@ -156,6 +156,7 @@ export function App() {
           >
             <span className="kingdom-dot" style={{ background: selectedSpecies.accentColor }} />
             <span>{selectedSpecies.commonName.split(' (')[0]} ▾</span>
+            <span className="version-tag">v{__APP_VERSION__}</span>
           </button>
 
           <div className="specimen-badge" style={{ '--accent': selectedSpecies.accentColor } as React.CSSProperties}>

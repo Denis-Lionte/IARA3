@@ -785,6 +785,13 @@ body,
   cursor: pointer;
 }
 
+.version-tag {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
 /* Responsive Mobile Layout (Redmi Note 12 Pro & mobile viewports) */
 @media (max-width: 960px) {
   .app-shell {

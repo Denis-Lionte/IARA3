@@ -29,7 +29,7 @@ export function LibraryDrawer({
     <aside className={`library-drawer ${isOpen ? 'open' : 'collapsed'}`} aria-label="Species Library">
       <div className="drawer-header">
         <div>
-          <span className="eyebrow">IARA3 BioExplorer</span>
+          <span className="eyebrow">IARA3 BioExplorer • v{__APP_VERSION__}</span>
           <h1>Biodiversity Library</h1>
         </div>
         <button
