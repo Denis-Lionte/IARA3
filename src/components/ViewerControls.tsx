@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, Eye, EyeOff, Layers, Lock, QrCode, RotateCcw, Scissors, Unlock } from 'lucide-react';
+import { ArrowLeft, Camera, Eye, EyeOff, Layers, Lock, Microscope, QrCode, RotateCcw, Scissors, Unlock } from 'lucide-react';
 import { SceneMode, ViewMode } from '../types/species';
 
 interface ViewerControlsProps {
@@ -13,6 +13,7 @@ interface ViewerControlsProps {
   onTogglePins: () => void;
   onToggleAR: () => void;
   onToggleARLock: () => void;
+  onOpenCellView: () => void;
   onOpenMarkerCard: () => void;
   onResetView: () => void;
   onBackToOrganism: () => void;
@@ -30,6 +31,7 @@ export function ViewerControls({
   onTogglePins,
   onToggleAR,
   onToggleARLock,
+  onOpenCellView,
   onOpenMarkerCard,
   onResetView,
   onBackToOrganism
@@ -100,6 +102,18 @@ export function ViewerControls({
           >
             <RotateCcw size={16} />
             <span>Reset</span>
+          </button>
+        )}
+
+        {sceneMode === 'organism' && (arActive || viewMode === 'cutaway') && (
+          <button
+            type="button"
+            className="ctrl-btn"
+            onClick={onOpenCellView}
+            title="View Cell Cross-Section"
+          >
+            <Microscope size={16} />
+            <span>Cells</span>
           </button>
         )}
 

@@ -14,6 +14,7 @@ export function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewerRef = useRef<BiodiversityViewer | null>(null);
+  const tappedSwitchRef = useRef<boolean>(false);
 
   const [filter, setFilter] = useState<Kingdom | 'All'>('All');
   const [selectedSpecies, setSelectedSpecies] = useState<SpeciesEntry>(SPECIES_LIST[0]);
@@ -57,6 +58,22 @@ export function App() {
       onARTrackingChange: (trackedIds, gyroActive) => {
         setArTrackedIds(trackedIds);
         setArGyroActive(gyroActive);
+      },
+      onModelTapped: (speciesId, meshId) => {
+        const sp = SPECIES_LIST.find((s) => s.id === speciesId);
+        if (!sp) return;
+        tappedSwitchRef.current = true;
+        setSelectedSpecies(sp);
+        if (meshId) {
+          const allHotspots = [...sp.hotspots, ...sp.cellModel.hotspots];
+          const found = allHotspots.find((h) => h.meshId === meshId) ?? null;
+          setSelectedHotspot(found);
+          viewerRef.current?.setSelectedMeshId(found?.meshId ?? meshId);
+        } else {
+          setSelectedHotspot(null);
+          viewerRef.current?.setSelectedMeshId(null);
+        }
+        setMobileInfoExpanded(true);
       }
     });
 
@@ -69,6 +86,10 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (tappedSwitchRef.current) {
+      tappedSwitchRef.current = false;
+      return;
+    }
     setSceneMode('organism');
     setSelectedHotspot(null);
     viewerRef.current?.loadSpecies(selectedSpecies);
@@ -161,6 +182,7 @@ export function App() {
               setArPoseLocked(next);
               viewerRef.current?.setARPoseLocked(next);
             }}
+            onOpenCellView={handleOpenCellView}
             onOpenMarkerCard={() => setMarkerModalOpen(true)}
             onResetView={() => viewerRef.current?.resetView()}
             onBackToOrganism={handleBackToOrganism}

@@ -20,6 +20,18 @@ export interface ViewerCallbacks {
   onError: (msg: string | null) => void;
   onARStateChange: (active: boolean, message?: string) => void;
   onARTrackingChange?: (trackedIds: number[], gyroActive: boolean) => void;
+  onModelTapped?: (speciesId: string, meshId: string | null) => void;
+}
+
+interface SpecimenAssembly {
+  species: SpeciesEntry;
+  root: THREE.Group;
+  outerShell: THREE.Group;
+  internalAnatomy: THREE.Group;
+  cellGroup: THREE.Group | null;
+  outerMaterials: { mat: THREE.MeshStandardMaterial; baseOpacity: number }[];
+  localClipPlane: THREE.Plane;
+  worldClipPlane: THREE.Plane;
 }
 
 export class BiodiversityViewer {
@@ -30,23 +42,21 @@ export class BiodiversityViewer {
   private controls: OrbitControls;
   private loader = new GLTFLoader();
   private resizeObserver: ResizeObserver;
+  private raycaster = new THREE.Raycaster();
+  private pointerDownPos = new THREE.Vector2();
 
   private stageGroup = new THREE.Group();
+  private stageAssembly: SpecimenAssembly | null = null;
+
   private arMultiGroup = new THREE.Group();
-  private arSpecimenCache = new Map<string, THREE.Group>();
+  private arAssemblies = new Map<string, SpecimenAssembly>();
   private speciesCatalog: SpeciesEntry[] = [];
-  private outerShellGroup: THREE.Group | null = null;
-  private internalAnatomyGroup: THREE.Group | null = null;
-  private cellGroup: THREE.Group | null = null;
+
   private groundDisc: THREE.Mesh;
-
-  private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.8);
-  private outerMaterials: { mat: THREE.MeshStandardMaterial; baseOpacity: number }[] = [];
-
   private currentSpecies: SpeciesEntry | null = null;
   private sceneMode: SceneMode = 'organism';
   private viewMode: ViewMode = 'full';
-  private cutawayAmount = 0.55; // 0 = full shell, 1 = deep cutaway
+  private cutawayAmount = 0.55;
   private selectedMeshId: string | null = null;
   private activeHotspots: Hotspot[] = [];
   private callbacks: ViewerCallbacks;
@@ -96,7 +106,6 @@ export class BiodiversityViewer {
 
     this.setupLighting();
 
-    // Ground reference disc (hidden during AR)
     const discGeo = new THREE.CircleGeometry(1.15, 48);
     const discMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
@@ -110,7 +119,6 @@ export class BiodiversityViewer {
     this.groundDisc.receiveShadow = true;
     this.scene.add(this.groundDisc);
 
-    // AR placement reticle
     this.reticle = new THREE.Mesh(
       new THREE.RingGeometry(0.12, 0.16, 32).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
@@ -122,6 +130,9 @@ export class BiodiversityViewer {
     this.scene.add(this.stageGroup);
     this.arMultiGroup.visible = false;
     this.scene.add(this.arMultiGroup);
+
+    this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
 
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
@@ -155,6 +166,115 @@ export class BiodiversityViewer {
     this.renderer.setSize(width, height);
   }
 
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.pointerDownPos.set(e.clientX, e.clientY);
+  };
+
+  private handlePointerUp = (e: PointerEvent): void => {
+    const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
+    if (dist > 8) return; // Ignore orbit drags
+
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+
+    const targets: THREE.Object3D[] = [];
+    if (this.markerARActive) {
+      for (const asm of this.arAssemblies.values()) {
+        if (asm.root.visible) targets.push(asm.root);
+      }
+    } else if (this.stageAssembly) {
+      targets.push(this.stageAssembly.root);
+    }
+
+    if (targets.length === 0) return;
+    const hits = this.raycaster.intersectObjects(targets, true);
+    const visibleHit = hits.find((h) => {
+      let cur: THREE.Object3D | null = h.object;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    });
+
+    if (!visibleHit) return;
+
+    let speciesId = this.currentSpecies?.id ?? '';
+    let meshId: string | null = null;
+    let cur: THREE.Object3D | null = visibleHit.object;
+    while (cur) {
+      if (!meshId && typeof cur.userData.meshId === 'string') {
+        meshId = cur.userData.meshId;
+      }
+      if (typeof cur.userData.speciesId === 'string') {
+        speciesId = cur.userData.speciesId;
+        break;
+      }
+      cur = cur.parent;
+    }
+
+    if (speciesId) {
+      this.callbacks.onModelTapped?.(speciesId, meshId);
+    }
+  };
+
+  private async buildAssembly(species: SpeciesEntry): Promise<SpecimenAssembly> {
+    const modelUrl = species.organismModel.url.startsWith('/')
+      ? `${import.meta.env.BASE_URL}${species.organismModel.url.slice(1)}`
+      : species.organismModel.url;
+    const gltf = await this.loader.loadAsync(modelUrl);
+
+    const root = new THREE.Group();
+    root.userData.speciesId = species.id;
+
+    const outerShell = gltf.scene;
+    this.normalizeModel(outerShell, species);
+
+    const localClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 5);
+    const worldClipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 5);
+    const outerMaterials: { mat: THREE.MeshStandardMaterial; baseOpacity: number }[] = [];
+
+    outerShell.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.castShadow = true;
+        obj.receiveShadow = true;
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        const clonedMats = mats.map((m) => {
+          const std = m instanceof THREE.MeshStandardMaterial
+            ? m.clone()
+            : new THREE.MeshStandardMaterial({ color: 0xcccccc });
+          std.clippingPlanes = [worldClipPlane];
+          std.clipShadows = true;
+          std.side = THREE.DoubleSide;
+          outerMaterials.push({ mat: std, baseOpacity: std.opacity ?? 1 });
+          return std;
+        });
+        obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
+      }
+    });
+
+    const internalAnatomy = createInternalAnatomyGroup(species.id);
+    root.add(outerShell);
+    root.add(internalAnatomy);
+
+    return {
+      species,
+      root,
+      outerShell,
+      internalAnatomy,
+      cellGroup: null,
+      outerMaterials,
+      localClipPlane,
+      worldClipPlane
+    };
+  }
+
   public async loadSpecies(species: SpeciesEntry): Promise<void> {
     this.currentSpecies = species;
     this.sceneMode = 'organism';
@@ -165,44 +285,17 @@ export class BiodiversityViewer {
     this.clearStage();
 
     try {
-      const modelUrl = species.organismModel.url.startsWith('/')
-        ? `${import.meta.env.BASE_URL}${species.organismModel.url.slice(1)}`
-        : species.organismModel.url;
-      const gltf = await this.loader.loadAsync(modelUrl);
+      const asm = await this.buildAssembly(species);
       if (this.disposed || this.currentSpecies?.id !== species.id) return;
 
-      const root = gltf.scene;
-      this.normalizeModel(root, species);
+      this.stageAssembly = asm;
+      this.stageGroup.add(asm.root);
 
-      this.outerShellGroup = root;
-      this.outerMaterials = [];
-
-      root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          obj.castShadow = true;
-          obj.receiveShadow = true;
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          const clonedMats = mats.map((m) => {
-            const std = m instanceof THREE.MeshStandardMaterial
-              ? m.clone()
-              : new THREE.MeshStandardMaterial({ color: 0xcccccc });
-            std.clippingPlanes = [this.clipPlane];
-            std.clipShadows = true;
-            std.side = THREE.DoubleSide;
-            this.outerMaterials.push({ mat: std, baseOpacity: std.opacity ?? 1 });
-            return std;
-          });
-          obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
-        }
-      });
-
-      this.internalAnatomyGroup = createInternalAnatomyGroup(species.id);
-      this.stageGroup.add(this.outerShellGroup);
-      this.stageGroup.add(this.internalAnatomyGroup);
-
-      this.applyViewAndCutaway();
+      this.applyAllAssembliesState();
       this.updateActiveHotspots();
-      this.resetView();
+      if (!this.markerARActive) {
+        this.resetView();
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Failed to load 3D model';
       this.callbacks.onError(msg);
@@ -235,29 +328,17 @@ export class BiodiversityViewer {
     if (!this.currentSpecies || this.sceneMode === mode) return;
     this.sceneMode = mode;
     this.selectedMeshId = null;
-
-    if (mode === 'cell') {
-      if (this.outerShellGroup) this.outerShellGroup.visible = false;
-      if (this.internalAnatomyGroup) this.internalAnatomyGroup.visible = false;
-      if (!this.cellGroup) {
-        this.cellGroup = createCellularCrossSection(this.currentSpecies.kingdom);
-        this.stageGroup.add(this.cellGroup);
-      }
-      this.cellGroup.visible = true;
-      this.resetView();
-    } else {
-      if (this.cellGroup) this.cellGroup.visible = false;
-      this.applyViewAndCutaway();
+    this.applyAllAssembliesState();
+    this.updateActiveHotspots();
+    if (!this.markerARActive) {
       this.resetView();
     }
-    this.updateActiveHotspots();
-    this.applyHighlight();
   }
 
   public setViewMode(mode: ViewMode): void {
     this.viewMode = mode;
     if (this.sceneMode === 'organism') {
-      this.applyViewAndCutaway();
+      this.applyAllAssembliesState();
       this.updateActiveHotspots();
     }
   }
@@ -265,16 +346,17 @@ export class BiodiversityViewer {
   public setCutawayAmount(amount: number): void {
     this.cutawayAmount = THREE.MathUtils.clamp(amount, 0, 1);
     if (this.sceneMode === 'organism') {
-      this.applyViewAndCutaway();
+      this.applyAllAssembliesState();
     }
   }
 
   public setSelectedMeshId(meshId: string | null): void {
     this.selectedMeshId = meshId;
-    this.applyHighlight();
+    this.applyAllAssembliesState();
   }
 
   public resetView(): void {
+    if (this.markerARActive) return;
     const portraitBoost = this.camera.aspect < 0.8 ? 1.48 : 1.0;
     if (this.sceneMode === 'cell') {
       this.camera.position.set(1.25 * portraitBoost, 1.35 * portraitBoost, 1.75 * portraitBoost);
@@ -302,19 +384,15 @@ export class BiodiversityViewer {
 
     await Promise.all(
       list.map(async (sp) => {
-        if (this.arSpecimenCache.has(sp.id)) return;
-        const modelUrl = sp.organismModel.url.startsWith('/')
-          ? `${import.meta.env.BASE_URL}${sp.organismModel.url.slice(1)}`
-          : sp.organismModel.url;
-        const gltf = await this.loader.loadAsync(modelUrl);
+        if (this.arAssemblies.has(sp.id)) return;
+        const asm = await this.buildAssembly(sp);
         if (this.disposed) return;
-        const root = gltf.scene;
-        this.normalizeModel(root, sp);
-        root.visible = false;
-        this.arSpecimenCache.set(sp.id, root);
-        this.arMultiGroup.add(root);
+        asm.root.visible = false;
+        this.arAssemblies.set(sp.id, asm);
+        this.arMultiGroup.add(asm.root);
       })
     );
+    this.applyAllAssembliesState();
   }
 
   public setARPoseLocked(locked: boolean): void {
@@ -343,7 +421,6 @@ export class BiodiversityViewer {
       this.stageGroup.visible = false;
       this.arMultiGroup.visible = true;
 
-      // Align Three.js camera with POSIT camera frame (at origin looking down -Z)
       this.camera.position.set(0, 0, 0);
       this.camera.quaternion.identity();
       this.camera.fov = 45;
@@ -351,7 +428,7 @@ export class BiodiversityViewer {
 
       this.callbacks.onARStateChange(
         true,
-        'Point your camera at the BioExplorer Marker Card to pin the specimen.'
+        'Point at Marker Cards. Tap models, toggle Cutaway, or open Cell View right in AR!'
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to access camera for Marker AR.';
@@ -366,8 +443,8 @@ export class BiodiversityViewer {
     this.groundDisc.visible = true;
     this.stageGroup.visible = true;
     this.arMultiGroup.visible = false;
-    for (const grp of this.arSpecimenCache.values()) {
-      grp.visible = false;
+    for (const asm of this.arAssemblies.values()) {
+      asm.root.visible = false;
     }
     this.stageGroup.position.set(0, 0, 0);
     this.stageGroup.quaternion.identity();
@@ -379,40 +456,54 @@ export class BiodiversityViewer {
     this.callbacks.onARStateChange(false);
   }
 
-  private applyViewAndCutaway(): void {
-    const isCutaway = this.viewMode === 'cutaway';
-    const axis = this.currentSpecies?.organismModel.clipAxis ?? 'z';
-
-    if (this.internalAnatomyGroup) {
-      this.internalAnatomyGroup.visible = isCutaway;
+  private applyAllAssembliesState(): void {
+    if (this.stageAssembly) {
+      this.applyAssemblyState(this.stageAssembly);
     }
-
-    if (this.outerShellGroup) {
-      this.outerShellGroup.visible = true;
-    }
-
-    if (axis === 'y') {
-      this.clipPlane.normal.set(0, -1, 0);
-      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.36, 0.16, this.cutawayAmount) : 5.0;
-    } else if (axis === 'x') {
-      this.clipPlane.normal.set(-1, 0, 0);
-      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.55, -0.05, this.cutawayAmount) : 5.0;
-    } else {
-      this.clipPlane.normal.set(0, 0, -1);
-      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.65, -0.12, this.cutawayAmount) : 5.0;
-    }
-
-    // Also fade outer shell slightly in cutaway mode for clean visual clarity
-    const shellOpacity = isCutaway ? THREE.MathUtils.lerp(0.92, 0.45, this.cutawayAmount) : 1.0;
-    for (const entry of this.outerMaterials) {
-      entry.mat.transparent = shellOpacity < 0.99 || entry.baseOpacity < 0.99;
-      entry.mat.opacity = entry.baseOpacity * shellOpacity;
-      entry.mat.depthWrite = shellOpacity > 0.7;
+    for (const asm of this.arAssemblies.values()) {
+      this.applyAssemblyState(asm);
     }
   }
 
-  private applyHighlight(): void {
-    const targets = [this.internalAnatomyGroup, this.cellGroup];
+  private applyAssemblyState(asm: SpecimenAssembly): void {
+    const isCell = this.sceneMode === 'cell';
+    const isCutaway = this.viewMode === 'cutaway';
+
+    if (isCell) {
+      asm.outerShell.visible = false;
+      asm.internalAnatomy.visible = false;
+      if (!asm.cellGroup) {
+        asm.cellGroup = createCellularCrossSection(asm.species.kingdom);
+        asm.root.add(asm.cellGroup);
+      }
+      asm.cellGroup.visible = true;
+    } else {
+      if (asm.cellGroup) asm.cellGroup.visible = false;
+      asm.outerShell.visible = true;
+      asm.internalAnatomy.visible = isCutaway;
+
+      const axis = asm.species.organismModel.clipAxis ?? 'z';
+      if (axis === 'y') {
+        asm.localClipPlane.normal.set(0, -1, 0);
+        asm.localClipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.36, 0.16, this.cutawayAmount) : 5.0;
+      } else if (axis === 'x') {
+        asm.localClipPlane.normal.set(-1, 0, 0);
+        asm.localClipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.55, -0.05, this.cutawayAmount) : 5.0;
+      } else {
+        asm.localClipPlane.normal.set(0, 0, -1);
+        asm.localClipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.65, -0.12, this.cutawayAmount) : 5.0;
+      }
+
+      const shellOpacity = isCutaway ? THREE.MathUtils.lerp(0.92, 0.45, this.cutawayAmount) : 1.0;
+      for (const entry of asm.outerMaterials) {
+        entry.mat.transparent = shellOpacity < 0.99 || entry.baseOpacity < 0.99;
+        entry.mat.opacity = entry.baseOpacity * shellOpacity;
+        entry.mat.depthWrite = shellOpacity > 0.7;
+      }
+    }
+
+    // Apply mesh highlight
+    const targets = [asm.internalAnatomy, asm.cellGroup];
     for (const grp of targets) {
       if (!grp) continue;
       grp.traverse((obj) => {
@@ -439,9 +530,9 @@ export class BiodiversityViewer {
     }
   }
 
-  private clearStage(): void {
-    for (const child of [...this.stageGroup.children]) {
-      this.stageGroup.remove(child);
+  private disposeGroup(group: THREE.Group): void {
+    for (const child of [...group.children]) {
+      group.remove(child);
       child.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
           obj.geometry.dispose();
@@ -450,10 +541,11 @@ export class BiodiversityViewer {
         }
       });
     }
-    this.outerShellGroup = null;
-    this.internalAnatomyGroup = null;
-    this.cellGroup = null;
-    this.outerMaterials = [];
+  }
+
+  private clearStage(): void {
+    this.disposeGroup(this.stageGroup);
+    this.stageAssembly = null;
   }
 
   private renderLoop(frame?: XRFrame): void {
@@ -461,8 +553,8 @@ export class BiodiversityViewer {
 
     if (this.markerARActive && this.markerTracker) {
       const poses = this.markerTracker.updateMulti();
-      for (const grp of this.arSpecimenCache.values()) {
-        grp.visible = false;
+      for (const asm of this.arAssemblies.values()) {
+        asm.root.visible = false;
       }
       const assignedSpecies = new Set<string>();
       for (const pose of poses) {
@@ -472,12 +564,14 @@ export class BiodiversityViewer {
           this.speciesCatalog[0];
         if (!sp || assignedSpecies.has(sp.id)) continue;
         assignedSpecies.add(sp.id);
-        const grp = this.arSpecimenCache.get(sp.id);
-        if (grp) {
-          grp.visible = true;
-          grp.position.copy(pose.position);
-          grp.quaternion.copy(pose.quaternion);
-          grp.scale.setScalar(pose.scale);
+        const asm = this.arAssemblies.get(sp.id);
+        if (asm) {
+          asm.root.visible = true;
+          asm.root.position.copy(pose.position);
+          asm.root.quaternion.copy(pose.quaternion);
+          asm.root.scale.setScalar(pose.scale);
+          asm.root.updateMatrixWorld(true);
+          asm.worldClipPlane.copy(asm.localClipPlane).applyMatrix4(asm.root.matrixWorld);
         }
       }
     } else if (this.xrSession && frame && this.hitTestSource && !this.placedInAR) {
@@ -496,6 +590,12 @@ export class BiodiversityViewer {
       }
     } else {
       this.controls.update();
+      if (this.stageAssembly) {
+        this.stageAssembly.root.updateMatrixWorld(true);
+        this.stageAssembly.worldClipPlane
+          .copy(this.stageAssembly.localClipPlane)
+          .applyMatrix4(this.stageAssembly.root.matrixWorld);
+      }
     }
 
     this.renderer.render(this.scene, this.camera);
@@ -507,12 +607,28 @@ export class BiodiversityViewer {
     const height = this.container.clientHeight;
     if (!width || !height) return;
 
+    let refMatrix: THREE.Matrix4 | null = null;
+    let centerWorld = this.controls.target.clone();
+
+    if (this.markerARActive && this.currentSpecies) {
+      const activeAsm = this.arAssemblies.get(this.currentSpecies.id);
+      if (!activeAsm || !activeAsm.root.visible) {
+        this.callbacks.onHotspotsProjected([]);
+        return;
+      }
+      refMatrix = activeAsm.root.matrixWorld;
+      centerWorld = activeAsm.root.position.clone();
+    } else if (this.stageAssembly) {
+      refMatrix = this.stageAssembly.root.matrixWorld;
+    }
+
+    if (!refMatrix) return;
+
     const camPos = this.camera.position;
-    const target = this.controls.target;
-    const camToTargetDist = camPos.distanceTo(target);
+    const camToTargetDist = camPos.distanceTo(centerWorld);
 
     const projected: ProjectedHotspot[] = this.activeHotspots.map((h) => {
-      const worldPos = new THREE.Vector3(...h.position).applyMatrix4(this.stageGroup.matrixWorld);
+      const worldPos = new THREE.Vector3(...h.position).applyMatrix4(refMatrix!);
       const ndc = worldPos.clone().project(this.camera);
       const distToPin = camPos.distanceTo(worldPos);
 
@@ -531,10 +647,14 @@ export class BiodiversityViewer {
   public dispose(): void {
     this.disposed = true;
     this.markerTracker?.stop();
+    this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
+    this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
     this.resizeObserver.disconnect();
     this.renderer.setAnimationLoop(null);
     this.controls.dispose();
     this.clearStage();
+    this.disposeGroup(this.arMultiGroup);
+    this.arAssemblies.clear();
     this.renderer.dispose();
     if (this.renderer.domElement.parentNode === this.container) {
       this.container.removeChild(this.renderer.domElement);
