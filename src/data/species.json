@@ -1,0 +1,508 @@
+[
+  {
+    "id": "sunflower",
+    "kingdom": "Plantae",
+    "commonName": "Flowering Dicot Plant (Sunflower)",
+    "scientificName": "Helianthus annuus",
+    "summary": "An iconic herbaceous dicotyledonous angiosperm featuring a composite flower head (capitulum), broad photosynthetic leaves, and an organized ring of vascular bundles inside its upright stem.",
+    "habitat": "Temperate grasslands, meadows, and cultivated open fields with full sun.",
+    "edibilityOrNotes": "Edible seeds rich in linoleic acid and vitamin E; exhibits heliotropism during early bud growth.",
+    "accentColor": "#22c55e",
+    "organismModel": {
+      "url": "/models/organisms/sunflower.glb",
+      "scale": 1.0,
+      "rotation": [0, 0, 0],
+      "offset": [0, 0, 0],
+      "cutawayMode": "clip-and-internal",
+      "cutawayMeshNames": [],
+      "clipAxis": "z"
+    },
+    "hotspots": [
+      {
+        "id": "plant-flower",
+        "label": "Flower Head (Capitulum)",
+        "scientificTerm": "Inflorescence / Ray & Disc Florets",
+        "position": [0, 1.38, 0.12],
+        "visibleIn": ["full"],
+        "role": "Attracts pollinators with golden ray florets while central disc florets produce fertilized achenes (seeds).",
+        "funFact": "What looks like a single flower is actually hundreds to thousands of tiny individual florets arranged in a Fibonacci spiral.",
+        "hasCellLink": false
+      },
+      {
+        "id": "plant-leaf",
+        "label": "Foliage Leaf",
+        "scientificTerm": "Lamina / Mesophyll Tissue",
+        "position": [0.34, 0.72, 0.08],
+        "visibleIn": ["full"],
+        "role": "Primary site of photosynthesis, gas exchange via stomata, and transpiration pull.",
+        "funFact": "Palisade mesophyll cells right beneath the upper epidermis pack dozens of chloroplasts to maximize light capture.",
+        "hasCellLink": true
+      },
+      {
+        "id": "plant-epidermis",
+        "label": "Epidermis",
+        "scientificTerm": "Dermal Tissue (Cuticle + Epidermal Layer)",
+        "position": [-0.14, 0.62, 0.06],
+        "visibleIn": ["cutaway"],
+        "role": "Forms a protective outer barrier covered by a waxy cuticle that prevents water loss and blocks pathogens.",
+        "funFact": "Stem epidermis often bears multicellular trichomes (hairs) that deter herbivores and reflect excess UV.",
+        "hasCellLink": true,
+        "meshId": "epidermis"
+      },
+      {
+        "id": "plant-cortex",
+        "label": "Cortex",
+        "scientificTerm": "Parenchyma & Collenchyma Ground Tissue",
+        "position": [0.11, 0.54, 0.06],
+        "visibleIn": ["cutaway"],
+        "role": "Provides flexible mechanical support to the growing stem and stores starch and water.",
+        "funFact": "Outer cortical cells contain chloroplasts, giving young dicot stems their green color.",
+        "hasCellLink": true,
+        "meshId": "cortex"
+      },
+      {
+        "id": "plant-phloem",
+        "label": "Phloem",
+        "scientificTerm": "Sieve Tube Elements & Companion Cells",
+        "position": [-0.08, 0.44, 0.09],
+        "visibleIn": ["cutaway"],
+        "role": "Translocates sucrose and amino acids bidirectionally from photosynthetic source leaves to growing sinks.",
+        "funFact": "Unlike xylem, mature sieve tube cells remain alive at maturity, relying on companion cells for metabolic support.",
+        "hasCellLink": true,
+        "meshId": "phloem"
+      },
+      {
+        "id": "plant-cambium",
+        "label": "Vascular Cambium",
+        "scientificTerm": "Lateral Meristem Ring",
+        "position": [0.08, 0.36, 0.08],
+        "visibleIn": ["cutaway"],
+        "role": "Divides actively to produce secondary xylem inward and secondary phloem outward, thickening the dicot stem.",
+        "funFact": "Monocots lack a vascular cambium, which is why only dicots and gymnosperms form true woody rings.",
+        "hasCellLink": true,
+        "meshId": "vascular_cambium"
+      },
+      {
+        "id": "plant-xylem",
+        "label": "Xylem",
+        "scientificTerm": "Tracheids & Vessel Elements",
+        "position": [-0.06, 0.28, 0.06],
+        "visibleIn": ["cutaway"],
+        "role": "Conducts water and dissolved mineral ions upward from the roots under negative tension (transpiration pull).",
+        "funFact": "Lignified xylem walls are dead and hollow at maturity, forming microscopic high-tensile pipelines.",
+        "hasCellLink": false,
+        "meshId": "xylem"
+      },
+      {
+        "id": "plant-pith",
+        "label": "Pith",
+        "scientificTerm": "Medullary Parenchyma",
+        "position": [0.0, 0.2, 0.04],
+        "visibleIn": ["cutaway"],
+        "role": "Occupies the central core of the dicot stem, storing nutrients and maintaining turgor pressure.",
+        "funFact": "In mature sunflowers, the pith becomes light and spongy, helping support a heavy seed head without excess weight.",
+        "hasCellLink": true,
+        "meshId": "pith"
+      }
+    ],
+    "cellModel": {
+      "id": "plant-mesophyll-cell",
+      "title": "Plant Mesophyll Cell",
+      "description": "Eukaryotic plant cell featuring a rigid cellulose cell wall, large central vacuole for turgor, and chlorophyll-rich chloroplasts.",
+      "url": "procedural://plant-cell",
+      "scale": 1.0,
+      "hotspots": [
+        {
+          "id": "pcell-wall",
+          "label": "Cell Wall",
+          "scientificTerm": "Cellulose-Hemicellulose-Pectin Matrix",
+          "position": [0.68, 0.35, 0.18],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Provides rigid structural shape, resists osmotic lysis when turgid, and connects neighbors via plasmodesmata.",
+          "funFact": "Cellulose microfibrils have a tensile strength comparable to steel wire of the same thickness.",
+          "hasCellLink": false,
+          "meshId": "cell_wall"
+        },
+        {
+          "id": "pcell-vacuole",
+          "label": "Central Vacuole",
+          "scientificTerm": "Tonoplast-Bound Aqueous Lumen",
+          "position": [-0.08, 0.32, 0.14],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Maintains turgor pressure against the cell wall, stores water, ions, and anthocyanin pigments, and recycles macromolecules.",
+          "funFact": "In a mature mesophyll cell, the central vacuole can occupy up to 80–90% of the total cell volume.",
+          "hasCellLink": false,
+          "meshId": "central_vacuole"
+        },
+        {
+          "id": "pcell-chloroplast",
+          "label": "Chloroplast",
+          "scientificTerm": "Photosynthetic Plastid (Thylakoids & Stroma)",
+          "position": [0.36, 0.44, 0.26],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Captures light energy in thylakoid grana to synthesize ATP/NADPH and fixes CO2 into sugars in the stroma.",
+          "funFact": "Chloroplasts carry their own circular DNA and 70S ribosomes—evidence of ancient cyanobacterial endosymbiosis.",
+          "hasCellLink": false,
+          "meshId": "chloroplast"
+        },
+        {
+          "id": "pcell-nucleus",
+          "label": "Nucleus",
+          "scientificTerm": "Nuclear Envelope, Chromatin & Nucleolus",
+          "position": [-0.36, 0.46, 0.22],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Houses the plant genome, regulates gene transcription, and assembles ribosomal subunits in the nucleolus.",
+          "funFact": "The expanding central vacuole pushes the nucleus tightly against the peripheral cytoplasm.",
+          "hasCellLink": false,
+          "meshId": "nucleus"
+        },
+        {
+          "id": "pcell-mitochondrion",
+          "label": "Mitochondrion",
+          "scientificTerm": "Double-Membrane Respiratory Organelle",
+          "position": [0.22, 0.18, 0.34],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Generates ATP via oxidative phosphorylation, powering cellular metabolism even in the dark.",
+          "funFact": "Plant cells need mitochondria just as much as chloroplasts—roots and nighttime tissues rely entirely on them for ATP.",
+          "hasCellLink": false,
+          "meshId": "mitochondrion"
+        }
+      ]
+    }
+  },
+  {
+    "id": "amanita-mushroom",
+    "kingdom": "Fungi",
+    "commonName": "Gilled Mushroom (Fly Agaric)",
+    "scientificName": "Amanita muscaria",
+    "summary": "A classic basidiomycete macrofungus forming ectomycorrhizal symbioses with birch and pine roots, characterized by a spotted cap, radiating gills, partial veil ring, and basal volva.",
+    "habitat": "Temperate and boreal woodland floors near birch, pine, and spruce trees.",
+    "edibilityOrNotes": "Toxic / psychoactive (contains ibotenic acid and muscimol); strictly for educational observation.",
+    "accentColor": "#f97316",
+    "organismModel": {
+      "url": "/models/organisms/mushroom.glb",
+      "scale": 1.0,
+      "rotation": [0, 0, 0],
+      "offset": [0, 0, 0],
+      "cutawayMode": "clip-and-internal",
+      "cutawayMeshNames": [],
+      "clipAxis": "z"
+    },
+    "hotspots": [
+      {
+        "id": "fungi-pileus",
+        "label": "Pileus (Cap)",
+        "scientificTerm": "Pileipellis & Context",
+        "position": [0, 1.24, 0.18],
+        "visibleIn": ["full", "cutaway"],
+        "role": "Protects the spore-producing gills beneath from rain and desiccation while elevating them into air currents.",
+        "funFact": "The white warts on Amanita muscaria are remnants of the universal veil that enclosed the young mushroom egg.",
+        "hasCellLink": true,
+        "meshId": "pileus"
+      },
+      {
+        "id": "fungi-lamellae",
+        "label": "Lamellae (Gills)",
+        "scientificTerm": "Hymenophore",
+        "position": [0.22, 0.96, 0.12],
+        "visibleIn": ["cutaway"],
+        "role": "Radiating vertical plates that dramatically increase surface area for spore-bearing basidia.",
+        "funFact": "A single medium-sized mushroom cap can hold over 20 times more surface area on its gills than its top cap.",
+        "hasCellLink": true,
+        "meshId": "lamellae"
+      },
+      {
+        "id": "fungi-spores",
+        "label": "Spores / Basidia",
+        "scientificTerm": "Basidiospores & Club-Shaped Basidia",
+        "position": [-0.24, 0.92, 0.14],
+        "visibleIn": ["cutaway"],
+        "role": "Microscopic reproductive cells forcibly discharged from basidia into the air gap between gills.",
+        "funFact": "Basidiospores launch using a rapid 'Buller's drop' surface-tension catapult at accelerations over 10,000 g.",
+        "hasCellLink": true,
+        "meshId": "spores"
+      },
+      {
+        "id": "fungi-annulus",
+        "label": "Annulus (Ring)",
+        "scientificTerm": "Partial Veil Remnant",
+        "position": [0.14, 0.68, 0.1],
+        "visibleIn": ["full", "cutaway"],
+        "role": "Membranous collar left on the stem after the partial veil ruptures as the cap expands.",
+        "funFact": "Mycologists use the presence, position, and texture of the annulus as a key field-identification trait.",
+        "hasCellLink": false,
+        "meshId": "annulus"
+      },
+      {
+        "id": "fungi-stipe",
+        "label": "Stipe (Stem)",
+        "scientificTerm": "Packed Hyphal Plectenchyma",
+        "position": [0, 0.48, 0.08],
+        "visibleIn": ["full", "cutaway"],
+        "role": "Elevates the cap above the boundary layer of still forest air so spores disperse cleanly on breezes.",
+        "funFact": "Mushrooms can swell overnight because their stipe hyphae rapidly absorb water rather than slowly dividing new cells.",
+        "hasCellLink": true,
+        "meshId": "stipe"
+      },
+      {
+        "id": "fungi-volva",
+        "label": "Volva",
+        "scientificTerm": "Basal Universal Veil Cup",
+        "position": [-0.15, 0.18, 0.12],
+        "visibleIn": ["cutaway"],
+        "role": "Cup-like sheath at the stem base representing the lower remnant of the universal veil.",
+        "funFact": "Checking for a buried volva is essential in field mycology because deadly Amanita species share this basal cup.",
+        "hasCellLink": false,
+        "meshId": "volva"
+      },
+      {
+        "id": "fungi-mycelium",
+        "label": "Mycelium (Hyphae)",
+        "scientificTerm": "Subterranean Hyphal Network",
+        "position": [0.24, 0.06, 0.14],
+        "visibleIn": ["full", "cutaway"],
+        "role": "Branching tubular filaments that absorb water and nutrients, decompose organic matter, and exchange minerals with tree roots.",
+        "funFact": "The mushroom is only the temporary fruiting body; the underground mycelium can span hectares and live for centuries.",
+        "hasCellLink": true,
+        "meshId": "mycelium"
+      }
+    ],
+    "cellModel": {
+      "id": "fungal-hypha-cell",
+      "title": "Fungal Cell / Hypha",
+      "description": "Tubular septate fungal hypha encased in a rigid chitin cell wall, with perforated septa allowing cytoplasmic streaming between compartments.",
+      "url": "procedural://fungal-cell",
+      "scale": 1.0,
+      "hotspots": [
+        {
+          "id": "fcell-chitin-wall",
+          "label": "Chitin Cell Wall",
+          "scientificTerm": "Chitin-Glucan-Mannoprotein Matrix",
+          "position": [0.64, 0.42, 0.2],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Provides tensile strength and resists high internal turgor pressure during hyphal tip extension.",
+          "funFact": "Fungal walls use chitin—the same tough nitrogenous polysaccharide found in arthropod exoskeletons—rather than plant cellulose.",
+          "hasCellLink": false,
+          "meshId": "chitin_wall"
+        },
+        {
+          "id": "fcell-membrane",
+          "label": "Cell Membrane",
+          "scientificTerm": "Ergosterol-Rich Phospholipid Bilayer",
+          "position": [0.46, 0.18, 0.24],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Regulates nutrient uptake, secretes extracellular digestive enzymes, and houses chitin synthase enzymes.",
+          "funFact": "Fungal membranes use ergosterol instead of animal cholesterol, making ergosterol the primary target of antifungal drugs.",
+          "hasCellLink": false,
+          "meshId": "cell_membrane"
+        },
+        {
+          "id": "fcell-septum",
+          "label": "Septum",
+          "scientificTerm": "Perforated Cross-Wall (Dolipore)",
+          "position": [0.02, 0.36, 0.26],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Divides the hypha into compartments while leaving a central pore for cytoplasm, nutrients, and organelles to pass.",
+          "funFact": "Basidiomycetes feature specialized barrel-shaped dolipore septa capped by parenthesomes that regulate traffic.",
+          "hasCellLink": false,
+          "meshId": "septum"
+        },
+        {
+          "id": "fcell-nucleus",
+          "label": "Nucleus",
+          "scientificTerm": "Dikaryotic / Haploid Fungal Nucleus",
+          "position": [-0.34, 0.38, 0.16],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Directs enzyme synthesis and sexual/asexual spore development.",
+          "funFact": "Many mushroom hyphae are dikaryotic (n + n), carrying two genetically distinct nuclei side-by-side in each compartment.",
+          "hasCellLink": false,
+          "meshId": "nucleus"
+        },
+        {
+          "id": "fcell-vacuole",
+          "label": "Vacuole",
+          "scientificTerm": "Polyphosphate & Amino Acid Storage Vacuole",
+          "position": [0.34, 0.38, 0.16],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Stores polyphosphate, amino acids, and lytic enzymes while regulating cytosolic pH.",
+          "funFact": "Tubular vacuoles can form dynamic networks along hyphae to shuttle phosphorus from soil to host tree roots.",
+          "hasCellLink": false,
+          "meshId": "vacuole"
+        },
+        {
+          "id": "fcell-mitochondrion",
+          "label": "Mitochondrion",
+          "scientificTerm": "Aerobic ATP Powerhouse",
+          "position": [-0.18, 0.24, 0.24],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Supplies continuous ATP for active nutrient transport and rapid hyphal tip growth.",
+          "funFact": "Mitochondria cluster near the growing hyphal apex where vesicle fusion and wall synthesis are most intense.",
+          "hasCellLink": false,
+          "meshId": "mitochondrion"
+        }
+      ]
+    }
+  },
+  {
+    "id": "common-frog",
+    "kingdom": "Animalia",
+    "commonName": "Common Frog",
+    "scientificName": "Rana temporaria",
+    "summary": "A semi-aquatic anuran amphibian with permeable skin for cutaneous gas exchange, a three-chambered heart, paired sac-like lungs, and a compact vertebrate digestive and nervous system.",
+    "habitat": "Freshwater ponds, marshes, damp meadows, and woodland edges.",
+    "edibilityOrNotes": "Bioindicator species sensitive to water quality and UV/fungal stressors; protected in many European regions.",
+    "accentColor": "#38bdf8",
+    "organismModel": {
+      "url": "/models/organisms/frog.glb",
+      "scale": 1.0,
+      "rotation": [0, 0, 0],
+      "offset": [0, 0, 0],
+      "cutawayMode": "clip-and-internal",
+      "cutawayMeshNames": [],
+      "clipAxis": "z"
+    },
+    "hotspots": [
+      {
+        "id": "frog-brain",
+        "label": "Brain & Nervous System",
+        "scientificTerm": "Encephalon & Dorsal Spinal Cord",
+        "position": [0, 0.62, 0.38],
+        "visibleIn": ["full", "cutaway"],
+        "role": "Coordinates vision, prey-strike reflexes, balance, and vocalization via cranial nerves and spinal cord.",
+        "funFact": "A frog's optic lobes are proportionally huge, tuned to detect small moving insects instantly.",
+        "hasCellLink": true,
+        "meshId": "brain"
+      },
+      {
+        "id": "frog-heart",
+        "label": "Heart",
+        "scientificTerm": "Three-Chambered Heart (2 Atria, 1 Ventricle)",
+        "position": [0, 0.46, 0.16],
+        "visibleIn": ["cutaway"],
+        "role": "Pumps oxygenated blood from lungs/skin and deoxygenated blood from the body through a spiral valve in the conus arteriosus.",
+        "funFact": "During winter hibernation underwater, a frog's heart slows dramatically while cutaneous skin breathing takes over.",
+        "hasCellLink": true,
+        "meshId": "heart"
+      },
+      {
+        "id": "frog-lungs",
+        "label": "Lungs",
+        "scientificTerm": "Paired Sac-Like Pulmones",
+        "position": [0.16, 0.48, 0.06],
+        "visibleIn": ["cutaway"],
+        "role": "Perform positive-pressure buccal pumping to exchange oxygen and carbon dioxide across vascularized inner walls.",
+        "funFact": "Frogs lack ribs and a diaphragm—they swallow air by raising the floor of their mouth.",
+        "hasCellLink": true,
+        "meshId": "lungs"
+      },
+      {
+        "id": "frog-liver",
+        "label": "Liver",
+        "scientificTerm": "Trilobed Hepatic Organ",
+        "position": [-0.14, 0.4, 0.04],
+        "visibleIn": ["cutaway"],
+        "role": "Produces bile for lipid digestion, detoxifies metabolites, and stores glycogen for overwintering.",
+        "funFact": "The liver is the largest visceral organ in the frog's coelomic cavity.",
+        "hasCellLink": true,
+        "meshId": "liver"
+      },
+      {
+        "id": "frog-stomach",
+        "label": "Stomach",
+        "scientificTerm": "Gastric Pouch",
+        "position": [0.06, 0.34, -0.04],
+        "visibleIn": ["cutaway"],
+        "role": "Secretes hydrochloric acid and pepsin to break down whole swallowed invertebrates.",
+        "funFact": "When a frog swallows large prey, it pulls its eyeballs inward to help push food down the esophagus.",
+        "hasCellLink": true,
+        "meshId": "stomach"
+      },
+      {
+        "id": "frog-intestine",
+        "label": "Intestine",
+        "scientificTerm": "Duodenum, Ileum & Cloacal Tract",
+        "position": [-0.04, 0.28, -0.18],
+        "visibleIn": ["cutaway"],
+        "role": "Completes enzymatic digestion and absorbs amino acids, sugars, lipids, and water.",
+        "funFact": "Herbivorous tadpoles have very long coiled intestines that dramatically shorten during metamorphosis into carnivorous adults.",
+        "hasCellLink": true,
+        "meshId": "intestine"
+      }
+    ],
+    "cellModel": {
+      "id": "animal-eukaryotic-cell",
+      "title": "Animal Eukaryotic Cell",
+      "description": "Wall-less eukaryotic animal cell bounded by a flexible cholesterol-stabilized plasma membrane, packed with membrane-bound organelles.",
+      "url": "procedural://animal-cell",
+      "scale": 1.0,
+      "hotspots": [
+        {
+          "id": "acell-membrane",
+          "label": "Plasma Membrane",
+          "scientificTerm": "Fluid-Mosaic Phospholipid Bilayer",
+          "position": [0.66, 0.34, 0.2],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Selectively regulates ion and nutrient transport, mediates cell-to-cell signaling, and enables endocytosis.",
+          "funFact": "Without a rigid cell wall, animal cells can change shape rapidly for muscle contraction, phagocytosis, and migration.",
+          "hasCellLink": false,
+          "meshId": "plasma_membrane"
+        },
+        {
+          "id": "acell-cytoplasm",
+          "label": "Cytoplasm",
+          "scientificTerm": "Cytosol & Cytoskeletal Network",
+          "position": [0.36, 0.16, 0.34],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Suspends organelles, hosts glycolysis, and provides actin/microtubule highways for intracellular transport.",
+          "funFact": "Molecular motors like kinesin literally walk along microtubule tracks in the cytoplasm carrying cargo vesicles.",
+          "hasCellLink": false,
+          "meshId": "cytoplasm"
+        },
+        {
+          "id": "acell-nucleus",
+          "label": "Nucleus",
+          "scientificTerm": "Nuclear Envelope, Pores & Nucleolus",
+          "position": [0.0, 0.42, 0.04],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Protects chromosomal DNA, coordinates transcription and mRNA splicing, and manufactures ribosomal subunits.",
+          "funFact": "Roughly 2 meters of human DNA—or comparable amphibian genomes—pack into a nucleus only ~6 micrometers wide.",
+          "hasCellLink": false,
+          "meshId": "nucleus"
+        },
+        {
+          "id": "acell-er",
+          "label": "Endoplasmic Reticulum",
+          "scientificTerm": "Rough & Smooth ER Cisternae",
+          "position": [-0.32, 0.34, 0.16],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Ribosome-studded Rough ER folds secretory/membrane proteins while Smooth ER synthesizes lipids and stores Ca2+.",
+          "funFact": "The outer nuclear membrane is physically continuous with the endoplasmic reticulum lumen.",
+          "hasCellLink": false,
+          "meshId": "endoplasmic_reticulum"
+        },
+        {
+          "id": "acell-golgi",
+          "label": "Golgi Apparatus",
+          "scientificTerm": "Cis-to-Trans Stacked Cisternae",
+          "position": [0.34, 0.36, 0.18],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Modifies, glycosylates, sorts, and packages proteins into vesicles bound for secretion or lysosomes.",
+          "funFact": "Named after Camillo Golgi in 1898, it acts as the cell's postal sorting hub.",
+          "hasCellLink": false,
+          "meshId": "golgi_apparatus"
+        },
+        {
+          "id": "acell-mitochondria",
+          "label": "Mitochondria",
+          "scientificTerm": "Cristae-Folded Bioenergetic Organelles",
+          "position": [-0.26, 0.24, -0.26],
+          "visibleIn": ["full", "cutaway"],
+          "role": "Oxidizes pyruvate and fatty acids via the citric acid cycle and electron transport chain to synthesize ATP.",
+          "funFact": "Active frog heart muscle cells contain thousands of mitochondria occupying up to 35% of cell volume.",
+          "hasCellLink": false,
+          "meshId": "mitochondria"
+        }
+      ]
+    }
+  }
+]

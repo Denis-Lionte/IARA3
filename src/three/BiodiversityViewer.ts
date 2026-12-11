@@ -1,0 +1,471 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Hotspot, SceneMode, SpeciesEntry, ViewMode } from '../types/species';
+import { createInternalAnatomyGroup } from './internalAnatomy';
+import { createCellularCrossSection } from './cellularModels';
+
+export interface ProjectedHotspot {
+  id: string;
+  x: number;
+  y: number;
+  inFront: boolean;
+  occluded: boolean;
+}
+
+export interface ViewerCallbacks {
+  onHotspotsProjected: (pins: ProjectedHotspot[]) => void;
+  onLoadingChange: (loading: boolean) => void;
+  onError: (msg: string | null) => void;
+  onARStateChange: (active: boolean, message?: string) => void;
+}
+
+export class BiodiversityViewer {
+  private container: HTMLElement;
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private controls: OrbitControls;
+  private loader = new GLTFLoader();
+  private resizeObserver: ResizeObserver;
+
+  private stageGroup = new THREE.Group();
+  private outerShellGroup: THREE.Group | null = null;
+  private internalAnatomyGroup: THREE.Group | null = null;
+  private cellGroup: THREE.Group | null = null;
+  private groundDisc: THREE.Mesh;
+
+  private clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 0.8);
+  private outerMaterials: { mat: THREE.MeshStandardMaterial; baseOpacity: number }[] = [];
+
+  private currentSpecies: SpeciesEntry | null = null;
+  private sceneMode: SceneMode = 'organism';
+  private viewMode: ViewMode = 'full';
+  private cutawayAmount = 0.55; // 0 = full shell, 1 = deep cutaway
+  private selectedMeshId: string | null = null;
+  private activeHotspots: Hotspot[] = [];
+  private callbacks: ViewerCallbacks;
+
+  private xrSession: XRSession | null = null;
+  private reticle: THREE.Mesh;
+  private hitTestSource: XRHitTestSource | null = null;
+  private placedInAR = false;
+  private disposed = false;
+
+  constructor(container: HTMLElement, callbacks: ViewerCallbacks) {
+    this.container = container;
+    this.callbacks = callbacks;
+
+    this.scene = new THREE.Scene();
+    const width = container.clientWidth || 800;
+    const height = container.clientHeight || 600;
+
+    this.camera = new THREE.PerspectiveCamera(44, width / height, 0.05, 50);
+    this.camera.position.set(1.55, 1.35, 2.25);
+
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setSize(width, height);
+    this.renderer.localClippingEnabled = true;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.xr.enabled = true;
+    container.appendChild(this.renderer.domElement);
+
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.07;
+    this.controls.target.set(0, 0.62, 0);
+    this.controls.minDistance = 0.7;
+    this.controls.maxDistance = 6.5;
+    this.controls.maxPolarAngle = Math.PI * 0.52;
+
+    this.setupLighting();
+
+    // Ground reference disc (hidden during AR)
+    const discGeo = new THREE.CircleGeometry(1.15, 48);
+    const discMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.9,
+      metalness: 0.1,
+      transparent: true,
+      opacity: 0.45
+    });
+    this.groundDisc = new THREE.Mesh(discGeo, discMat);
+    this.groundDisc.rotation.x = -Math.PI / 2;
+    this.groundDisc.receiveShadow = true;
+    this.scene.add(this.groundDisc);
+
+    // AR placement reticle
+    this.reticle = new THREE.Mesh(
+      new THREE.RingGeometry(0.12, 0.16, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0x38bdf8, side: THREE.DoubleSide })
+    );
+    this.reticle.matrixAutoUpdate = false;
+    this.reticle.visible = false;
+    this.scene.add(this.reticle);
+
+    this.scene.add(this.stageGroup);
+
+    this.resizeObserver = new ResizeObserver(() => this.handleResize());
+    this.resizeObserver.observe(container);
+
+    this.renderer.setAnimationLoop((_time, frame) => this.renderLoop(frame));
+  }
+
+  private setupLighting(): void {
+    const hemi = new THREE.HemisphereLight(0xe2e8f0, 0x1e293b, 1.15);
+    this.scene.add(hemi);
+
+    const key = new THREE.DirectionalLight(0xffffff, 1.85);
+    key.position.set(2.5, 4.2, 3.0);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 12;
+    this.scene.add(key);
+
+    const rim = new THREE.DirectionalLight(0x93c5fd, 0.85);
+    rim.position.set(-2.5, 2.0, -2.5);
+    this.scene.add(rim);
+  }
+
+  private handleResize(): void {
+    if (this.disposed) return;
+    const width = this.container.clientWidth || 1;
+    const height = this.container.clientHeight || 1;
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  public async loadSpecies(species: SpeciesEntry): Promise<void> {
+    this.currentSpecies = species;
+    this.sceneMode = 'organism';
+    this.selectedMeshId = null;
+    this.callbacks.onLoadingChange(true);
+    this.callbacks.onError(null);
+
+    this.clearStage();
+
+    try {
+      const modelUrl = species.organismModel.url.startsWith('/')
+        ? `${import.meta.env.BASE_URL}${species.organismModel.url.slice(1)}`
+        : species.organismModel.url;
+      const gltf = await this.loader.loadAsync(modelUrl);
+      if (this.disposed || this.currentSpecies?.id !== species.id) return;
+
+      const root = gltf.scene;
+      this.normalizeModel(root, species);
+
+      this.outerShellGroup = root;
+      this.outerMaterials = [];
+
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.castShadow = true;
+          obj.receiveShadow = true;
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          const clonedMats = mats.map((m) => {
+            const std = m instanceof THREE.MeshStandardMaterial
+              ? m.clone()
+              : new THREE.MeshStandardMaterial({ color: 0xcccccc });
+            std.clippingPlanes = [this.clipPlane];
+            std.clipShadows = true;
+            std.side = THREE.DoubleSide;
+            this.outerMaterials.push({ mat: std, baseOpacity: std.opacity ?? 1 });
+            return std;
+          });
+          obj.material = Array.isArray(obj.material) ? clonedMats : clonedMats[0];
+        }
+      });
+
+      this.internalAnatomyGroup = createInternalAnatomyGroup(species.id);
+      this.stageGroup.add(this.outerShellGroup);
+      this.stageGroup.add(this.internalAnatomyGroup);
+
+      this.applyViewAndCutaway();
+      this.updateActiveHotspots();
+      this.resetView();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to load 3D model';
+      this.callbacks.onError(msg);
+    } finally {
+      this.callbacks.onLoadingChange(false);
+    }
+  }
+
+  private normalizeModel(root: THREE.Group, species: SpeciesEntry): void {
+    const [rx, ry, rz] = species.organismModel.rotation;
+    root.rotation.set(rx, ry, rz);
+    root.updateMatrixWorld(true);
+
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+    const targetHeight = species.id === 'common-frog' ? 1.15 : 1.45;
+    const scale = (targetHeight / maxDim) * species.organismModel.scale;
+    root.scale.setScalar(scale);
+    root.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(root);
+    const center = scaledBox.getCenter(new THREE.Vector3());
+    const [ox, oy, oz] = species.organismModel.offset;
+    root.position.set(-center.x + ox, -scaledBox.min.y + oy, -center.z + oz);
+    root.updateMatrixWorld(true);
+  }
+
+  public setSceneMode(mode: SceneMode): void {
+    if (!this.currentSpecies || this.sceneMode === mode) return;
+    this.sceneMode = mode;
+    this.selectedMeshId = null;
+
+    if (mode === 'cell') {
+      if (this.outerShellGroup) this.outerShellGroup.visible = false;
+      if (this.internalAnatomyGroup) this.internalAnatomyGroup.visible = false;
+      if (!this.cellGroup) {
+        this.cellGroup = createCellularCrossSection(this.currentSpecies.kingdom);
+        this.stageGroup.add(this.cellGroup);
+      }
+      this.cellGroup.visible = true;
+      this.resetView();
+    } else {
+      if (this.cellGroup) this.cellGroup.visible = false;
+      this.applyViewAndCutaway();
+      this.resetView();
+    }
+    this.updateActiveHotspots();
+    this.applyHighlight();
+  }
+
+  public setViewMode(mode: ViewMode): void {
+    this.viewMode = mode;
+    if (this.sceneMode === 'organism') {
+      this.applyViewAndCutaway();
+      this.updateActiveHotspots();
+    }
+  }
+
+  public setCutawayAmount(amount: number): void {
+    this.cutawayAmount = THREE.MathUtils.clamp(amount, 0, 1);
+    if (this.sceneMode === 'organism') {
+      this.applyViewAndCutaway();
+    }
+  }
+
+  public setSelectedMeshId(meshId: string | null): void {
+    this.selectedMeshId = meshId;
+    this.applyHighlight();
+  }
+
+  public resetView(): void {
+    if (this.sceneMode === 'cell') {
+      this.camera.position.set(1.25, 1.35, 1.75);
+      this.controls.target.set(0, 0.36, 0);
+    } else if (this.currentSpecies?.id === 'common-frog') {
+      this.camera.position.set(1.25, 1.05, 1.65);
+      this.controls.target.set(0, 0.36, 0);
+    } else {
+      this.camera.position.set(1.45, 1.25, 2.05);
+      this.controls.target.set(0, 0.65, 0);
+    }
+    this.controls.update();
+  }
+
+  public async toggleAR(): Promise<void> {
+    if (this.xrSession) {
+      await this.xrSession.end();
+      return;
+    }
+
+    if (!('xr' in navigator) || !navigator.xr) {
+      this.callbacks.onARStateChange(
+        false,
+        'WebXR is not available in this browser. Use a WebXR-capable mobile browser over HTTPS, or explore in interactive 3D mode.'
+      );
+      return;
+    }
+
+    try {
+      const supported = await navigator.xr.isSessionSupported('immersive-ar');
+      if (!supported) {
+        this.callbacks.onARStateChange(
+          false,
+          'AR mode requires a supported mobile AR device (Android ARCore / WebXR) over HTTPS. Continuing in 3D viewer.'
+        );
+        return;
+      }
+
+      const session = await navigator.xr.requestSession('immersive-ar', {
+        requiredFeatures: ['hit-test'],
+        optionalFeatures: ['dom-overlay'],
+        domOverlay: { root: this.container.parentElement || document.body }
+      });
+
+      this.xrSession = session;
+      this.placedInAR = false;
+      this.groundDisc.visible = false;
+      this.stageGroup.scale.setScalar(0.35);
+
+      const refSpace = await session.requestReferenceSpace('viewer');
+      this.hitTestSource = (await session.requestHitTestSource?.({ space: refSpace })) ?? null;
+
+      session.addEventListener('select', () => {
+        if (this.reticle.visible) {
+          this.stageGroup.position.setFromMatrixPosition(this.reticle.matrix);
+          this.placedInAR = true;
+        }
+      });
+
+      session.addEventListener('end', () => {
+        this.xrSession = null;
+        this.hitTestSource = null;
+        this.reticle.visible = false;
+        this.groundDisc.visible = true;
+        this.stageGroup.position.set(0, 0, 0);
+        this.stageGroup.scale.setScalar(1);
+        this.callbacks.onARStateChange(false);
+      });
+
+      await this.renderer.xr.setSession(session);
+      this.callbacks.onARStateChange(true, 'Tap a detected surface to place the specimen.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start WebXR AR session.';
+      this.callbacks.onARStateChange(false, msg);
+    }
+  }
+
+  private applyViewAndCutaway(): void {
+    const isCutaway = this.viewMode === 'cutaway';
+
+    if (this.internalAnatomyGroup) {
+      this.internalAnatomyGroup.visible = isCutaway;
+    }
+
+    if (this.outerShellGroup) {
+      this.outerShellGroup.visible = true;
+    }
+
+    // Clip front half along Z based on cutawayAmount (0 -> +0.85 unclipped, 1 -> -0.15 deep slice)
+    const planeConstant = isCutaway ? THREE.MathUtils.lerp(0.65, -0.12, this.cutawayAmount) : 5.0;
+    this.clipPlane.constant = planeConstant;
+
+    // Also fade outer shell slightly in cutaway mode for clean visual clarity
+    const shellOpacity = isCutaway ? THREE.MathUtils.lerp(0.92, 0.38, this.cutawayAmount) : 1.0;
+    for (const entry of this.outerMaterials) {
+      entry.mat.transparent = shellOpacity < 0.99 || entry.baseOpacity < 0.99;
+      entry.mat.opacity = entry.baseOpacity * shellOpacity;
+      entry.mat.depthWrite = shellOpacity > 0.7;
+    }
+  }
+
+  private applyHighlight(): void {
+    const targets = [this.internalAnatomyGroup, this.cellGroup];
+    for (const grp of targets) {
+      if (!grp) continue;
+      grp.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.material instanceof THREE.MeshStandardMaterial) {
+          const isMatch = this.selectedMeshId !== null && obj.userData.meshId === this.selectedMeshId;
+          obj.material.emissive.setHex(isMatch ? 0x38bdf8 : (obj.userData.baseEmissive ?? 0x000000));
+          obj.material.emissiveIntensity = isMatch ? 0.55 : 0;
+        }
+      });
+    }
+  }
+
+  private updateActiveHotspots(): void {
+    if (!this.currentSpecies) {
+      this.activeHotspots = [];
+      return;
+    }
+    if (this.sceneMode === 'cell') {
+      this.activeHotspots = this.currentSpecies.cellModel.hotspots;
+    } else {
+      this.activeHotspots = this.currentSpecies.hotspots.filter((h) =>
+        h.visibleIn.includes(this.viewMode)
+      );
+    }
+  }
+
+  private clearStage(): void {
+    for (const child of [...this.stageGroup.children]) {
+      this.stageGroup.remove(child);
+      child.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          obj.geometry.dispose();
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          mats.forEach((m) => m.dispose());
+        }
+      });
+    }
+    this.outerShellGroup = null;
+    this.internalAnatomyGroup = null;
+    this.cellGroup = null;
+    this.outerMaterials = [];
+  }
+
+  private renderLoop(frame?: XRFrame): void {
+    if (this.disposed) return;
+
+    if (this.xrSession && frame && this.hitTestSource && !this.placedInAR) {
+      const refSpace = this.renderer.xr.getReferenceSpace();
+      if (refSpace) {
+        const hitResults = frame.getHitTestResults(this.hitTestSource);
+        if (hitResults.length > 0) {
+          const pose = hitResults[0].getPose(refSpace);
+          if (pose) {
+            this.reticle.visible = true;
+            this.reticle.matrix.fromArray(pose.transform.matrix);
+          }
+        } else {
+          this.reticle.visible = false;
+        }
+      }
+    } else {
+      this.controls.update();
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    this.projectHotspots();
+  }
+
+  private projectHotspots(): void {
+    const width = this.container.clientWidth;
+    const height = this.container.clientHeight;
+    if (!width || !height) return;
+
+    const camPos = this.camera.position;
+    const target = this.controls.target;
+    const camToTargetDist = camPos.distanceTo(target);
+
+    const projected: ProjectedHotspot[] = this.activeHotspots.map((h) => {
+      const worldPos = new THREE.Vector3(...h.position).applyMatrix4(this.stageGroup.matrixWorld);
+      const ndc = worldPos.clone().project(this.camera);
+      const distToPin = camPos.distanceTo(worldPos);
+
+      return {
+        id: h.id,
+        x: (ndc.x * 0.5 + 0.5) * width,
+        y: (-ndc.y * 0.5 + 0.5) * height,
+        inFront: ndc.z < 1,
+        occluded: distToPin > camToTargetDist + 0.35
+      };
+    });
+
+    this.callbacks.onHotspotsProjected(projected);
+  }
+
+  public dispose(): void {
+    this.disposed = true;
+    this.resizeObserver.disconnect();
+    this.renderer.setAnimationLoop(null);
+    this.controls.dispose();
+    this.clearStage();
+    this.renderer.dispose();
+    if (this.renderer.domElement.parentNode === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

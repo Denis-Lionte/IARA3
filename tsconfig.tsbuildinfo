@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/hotspotoverlay.tsx","./src/components/infopanel.tsx","./src/components/librarydrawer.tsx","./src/components/viewercontrols.tsx","./src/three/biodiversityviewer.ts","./src/three/cellularmodels.ts","./src/three/internalanatomy.ts","./src/types/species.ts"],"version":"5.9.3"}

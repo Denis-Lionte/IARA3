@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import speciesData from './data/species.json';
+import { Hotspot, Kingdom, SceneMode, SpeciesEntry, ViewMode } from './types/species';
+import { BiodiversityViewer, ProjectedHotspot } from './three/BiodiversityViewer';
+import { LibraryDrawer } from './components/LibraryDrawer';
+import { ViewerControls } from './components/ViewerControls';
+import { HotspotOverlay } from './components/HotspotOverlay';
+import { InfoPanel } from './components/InfoPanel';
+
+const SPECIES_LIST = speciesData as unknown as SpeciesEntry[];
+
+export function App() {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const viewerRef = useRef<BiodiversityViewer | null>(null);
+
+  const [filter, setFilter] = useState<Kingdom | 'All'>('All');
+  const [selectedSpecies, setSelectedSpecies] = useState<SpeciesEntry>(SPECIES_LIST[0]);
+  const [sceneMode, setSceneMode] = useState<SceneMode>('organism');
+  const [viewMode, setViewMode] = useState<ViewMode>('full');
+  const [cutawayAmount, setCutawayAmount] = useState<number>(0.55);
+  const [showPins, setShowPins] = useState<boolean>(true);
+  const [selectedHotspot, setSelectedHotspot] = useState<Hotspot | null>(null);
+  const [projectedPins, setProjectedPins] = useState<ProjectedHotspot[]>([]);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [arActive, setArActive] = useState<boolean>(false);
+  const [arNotice, setArNotice] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
+
+  const activeHotspots = useMemo(() => {
+    if (sceneMode === 'cell') {
+      return selectedSpecies.cellModel.hotspots;
+    }
+    return selectedSpecies.hotspots.filter((h) => h.visibleIn.includes(viewMode));
+  }, [selectedSpecies, sceneMode, viewMode]);
+
+  useEffect(() => {
+    if (!viewportRef.current) return;
+
+    const viewer = new BiodiversityViewer(viewportRef.current, {
+      onHotspotsProjected: (pins) => setProjectedPins(pins),
+      onLoadingChange: (isLoading) => setLoading(isLoading),
+      onError: (msg) => setErrorMsg(msg),
+      onARStateChange: (active, message) => {
+        setArActive(active);
+        if (message) setArNotice(message);
+      }
+    });
+
+    viewerRef.current = viewer;
+    return () => {
+      viewer.dispose();
+      viewerRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    setSceneMode('organism');
+    setSelectedHotspot(null);
+    viewerRef.current?.loadSpecies(selectedSpecies);
+  }, [selectedSpecies]);
+
+  const handleSelectSpecies = useCallback((species: SpeciesEntry) => {
+    setSelectedSpecies(species);
+    setDrawerOpen(false);
+  }, []);
+
+  const handleViewModeChange = useCallback((mode: ViewMode) => {
+    setViewMode(mode);
+    setSelectedHotspot(null);
+    viewerRef.current?.setSelectedMeshId(null);
+    viewerRef.current?.setViewMode(mode);
+  }, []);
+
+  const handleCutawayChange = useCallback((val: number) => {
+    setCutawayAmount(val);
+    viewerRef.current?.setCutawayAmount(val);
+  }, []);
+
+  const handleSelectHotspot = useCallback((hotspot: Hotspot) => {
+    setSelectedHotspot(hotspot);
+    viewerRef.current?.setSelectedMeshId(hotspot.meshId ?? null);
+  }, []);
+
+  const handleClearHotspot = useCallback(() => {
+    setSelectedHotspot(null);
+    viewerRef.current?.setSelectedMeshId(null);
+  }, []);
+
+  const handleOpenCellView = useCallback(() => {
+    setSceneMode('cell');
+    setSelectedHotspot(null);
+    viewerRef.current?.setSceneMode('cell');
+  }, []);
+
+  const handleBackToOrganism = useCallback(() => {
+    setSceneMode('organism');
+    setSelectedHotspot(null);
+    viewerRef.current?.setSceneMode('organism');
+  }, []);
+
+  return (
+    <div className="app-shell">
+      <LibraryDrawer
+        speciesList={SPECIES_LIST}
+        selectedId={selectedSpecies.id}
+        filter={filter}
+        onFilterChange={setFilter}
+        onSelectSpecies={handleSelectSpecies}
+        isOpen={drawerOpen}
+        onToggleOpen={() => setDrawerOpen((v) => !v)}
+      />
+
+      <main className="stage-container">
+        <div className="stage-header">
+          <div className="specimen-badge" style={{ '--accent': selectedSpecies.accentColor } as React.CSSProperties}>
+            <span className="kingdom-dot" />
+            <div>
+              <strong>{sceneMode === 'cell' ? selectedSpecies.cellModel.title : selectedSpecies.commonName}</strong>
+              <span>{selectedSpecies.scientificName}</span>
+            </div>
+          </div>
+
+          <ViewerControls
+            sceneMode={sceneMode}
+            viewMode={viewMode}
+            cutawayAmount={cutawayAmount}
+            showPins={showPins}
+            arActive={arActive}
+            onViewModeChange={handleViewModeChange}
+            onCutawayAmountChange={handleCutawayChange}
+            onTogglePins={() => setShowPins((v) => !v)}
+            onToggleAR={() => viewerRef.current?.toggleAR()}
+            onResetView={() => viewerRef.current?.resetView()}
+            onBackToOrganism={handleBackToOrganism}
+          />
+        </div>
+
+        <div className="canvas-wrapper">
+          <div ref={viewportRef} className="three-canvas-host" />
+          <HotspotOverlay
+            hotspots={activeHotspots}
+            projected={projectedPins}
+            selectedHotspotId={selectedHotspot?.id ?? null}
+            visible={showPins && !loading}
+            onSelectHotspot={handleSelectHotspot}
+          />
+
+          {loading && (
+            <div className="status-overlay" role="status">
+              <div className="spinner" />
+              <span>Loading 3D specimen...</span>
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="status-banner error" role="alert">
+              <span>{errorMsg}</span>
+              <button type="button" onClick={() => setErrorMsg(null)}>Dismiss</button>
+            </div>
+          )}
+
+          {arNotice && (
+            <div className="status-banner info" role="status">
+              <span>{arNotice}</span>
+              <button type="button" onClick={() => setArNotice(null)}>Dismiss</button>
+            </div>
+          )}
+        </div>
+      </main>
+
+      <InfoPanel
+        species={selectedSpecies}
+        sceneMode={sceneMode}
+        viewMode={viewMode}
+        selectedHotspot={selectedHotspot}
+        hotspots={activeHotspots}
+        onSelectHotspot={handleSelectHotspot}
+        onClearHotspot={handleClearHotspot}
+        onOpenCellView={handleOpenCellView}
+        onBackToOrganism={handleBackToOrganism}
+      />
+    </div>
+  );
+}
+
+export default App;
