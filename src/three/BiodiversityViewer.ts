@@ -265,8 +265,8 @@ export class BiodiversityViewer {
       this.camera.position.set(1.25, 1.35, 1.75);
       this.controls.target.set(0, 0.36, 0);
     } else if (this.currentSpecies?.id === 'common-frog') {
-      this.camera.position.set(1.25, 1.05, 1.65);
-      this.controls.target.set(0, 0.36, 0);
+      this.camera.position.set(1.05, 1.2, 1.35);
+      this.controls.target.set(0, 0.2, 0);
     } else {
       this.camera.position.set(1.45, 1.25, 2.05);
       this.controls.target.set(0, 0.65, 0);
@@ -339,6 +339,7 @@ export class BiodiversityViewer {
 
   private applyViewAndCutaway(): void {
     const isCutaway = this.viewMode === 'cutaway';
+    const axis = this.currentSpecies?.organismModel.clipAxis ?? 'z';
 
     if (this.internalAnatomyGroup) {
       this.internalAnatomyGroup.visible = isCutaway;
@@ -348,12 +349,19 @@ export class BiodiversityViewer {
       this.outerShellGroup.visible = true;
     }
 
-    // Clip front half along Z based on cutawayAmount (0 -> +0.85 unclipped, 1 -> -0.15 deep slice)
-    const planeConstant = isCutaway ? THREE.MathUtils.lerp(0.65, -0.12, this.cutawayAmount) : 5.0;
-    this.clipPlane.constant = planeConstant;
+    if (axis === 'y') {
+      this.clipPlane.normal.set(0, -1, 0);
+      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.36, 0.16, this.cutawayAmount) : 5.0;
+    } else if (axis === 'x') {
+      this.clipPlane.normal.set(-1, 0, 0);
+      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.55, -0.05, this.cutawayAmount) : 5.0;
+    } else {
+      this.clipPlane.normal.set(0, 0, -1);
+      this.clipPlane.constant = isCutaway ? THREE.MathUtils.lerp(0.65, -0.12, this.cutawayAmount) : 5.0;
+    }
 
     // Also fade outer shell slightly in cutaway mode for clean visual clarity
-    const shellOpacity = isCutaway ? THREE.MathUtils.lerp(0.92, 0.38, this.cutawayAmount) : 1.0;
+    const shellOpacity = isCutaway ? THREE.MathUtils.lerp(0.92, 0.45, this.cutawayAmount) : 1.0;
     for (const entry of this.outerMaterials) {
       entry.mat.transparent = shellOpacity < 0.99 || entry.baseOpacity < 0.99;
       entry.mat.opacity = entry.baseOpacity * shellOpacity;

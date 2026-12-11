@@ -323,10 +323,10 @@ body,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1.5px solid rgba(56, 189, 248, 0.75);
+  background: rgba(15, 23, 42, 0.9);
+  border: 1.5px solid rgba(56, 189, 248, 0.8);
   color: #f8fafc;
-  padding: 3px 9px 3px 4px;
+  padding: 3px;
   border-radius: 999px;
   font-size: 11px;
   font-weight: 600;
@@ -334,6 +334,22 @@ body,
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
   transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
   white-space: nowrap;
+}
+
+.hotspot-pin .pin-label {
+  display: none;
+  padding-right: 6px;
+}
+
+.hotspot-pin:hover,
+.hotspot-pin.selected {
+  padding: 3px 9px 3px 4px;
+  z-index: 6;
+}
+
+.hotspot-pin:hover .pin-label,
+.hotspot-pin.selected .pin-label {
+  display: inline;
 }
 
 .hotspot-pin.occluded {

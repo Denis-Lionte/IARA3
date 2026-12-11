@@ -180,61 +180,61 @@ export function createInternalAnatomyGroup(speciesId: string): THREE.Group {
     }
 
     case 'common-frog': {
-      // Frog internal organs positioned inside the normalized frog torso
+      // Frog internal organs positioned snugly inside the normalized frog head & torso (y = 0.14..0.30)
       group.add(
         // Brain & dorsal spinal cord
         makeAnatomyMesh(
-          new THREE.SphereGeometry(0.055, 16, 14),
+          new THREE.SphereGeometry(0.042, 16, 14),
           0xf472b6,
           'brain',
-          { position: [0, 0.6, 0.36], scale: [1.1, 0.85, 1.35] }
+          { position: [0, 0.28, 0.24], scale: [1.1, 0.8, 1.3] }
         ),
         makeAnatomyMesh(
-          new THREE.CylinderGeometry(0.018, 0.014, 0.56, 10),
+          new THREE.CylinderGeometry(0.013, 0.011, 0.38, 10),
           0xf9a8d4,
           'brain',
-          { position: [0, 0.52, 0.06], rotation: [Math.PI / 2.2, 0, 0] }
+          { position: [0, 0.24, 0.02], rotation: [Math.PI / 2.1, 0, 0] }
         ),
         // Three-chambered Heart
         makeAnatomyMesh(
-          new THREE.SphereGeometry(0.055, 18, 16),
+          new THREE.SphereGeometry(0.042, 18, 16),
           0xef4444,
           'heart',
-          { position: [0, 0.44, 0.16], scale: [0.95, 1.15, 0.9] }
+          { position: [0, 0.21, 0.12], scale: [0.95, 1.05, 0.9] }
         ),
         // Paired sac-like Lungs
         makeAnatomyMesh(
-          new THREE.SphereGeometry(0.068, 16, 14),
+          new THREE.SphereGeometry(0.052, 16, 14),
           0xfb7185,
           'lungs',
-          { position: [0.13, 0.46, 0.06], scale: [0.85, 0.8, 1.35] }
+          { position: [0.1, 0.22, 0.04], scale: [0.85, 0.75, 1.3] }
         ),
         makeAnatomyMesh(
-          new THREE.SphereGeometry(0.068, 16, 14),
+          new THREE.SphereGeometry(0.052, 16, 14),
           0xfb7185,
           'lungs',
-          { position: [-0.13, 0.46, 0.06], scale: [0.85, 0.8, 1.35] }
+          { position: [-0.1, 0.22, 0.04], scale: [0.85, 0.75, 1.3] }
         ),
         // Trilobed Liver
         makeAnatomyMesh(
-          new THREE.SphereGeometry(0.082, 16, 14),
+          new THREE.SphereGeometry(0.062, 16, 14),
           0x9a3412,
           'liver',
-          { position: [-0.1, 0.38, 0.04], scale: [1.2, 0.85, 1.05] }
+          { position: [-0.07, 0.18, 0.01], scale: [1.15, 0.75, 1.0] }
         ),
         // Stomach
         makeAnatomyMesh(
-          new THREE.CapsuleGeometry(0.048, 0.12, 8, 14),
+          new THREE.CapsuleGeometry(0.036, 0.09, 8, 14),
           0xf59e0b,
           'stomach',
-          { position: [0.06, 0.33, -0.04], rotation: [0.3, 0.2, 0.9] }
+          { position: [0.05, 0.17, -0.05], rotation: [0.3, 0.2, 0.9] }
         ),
         // Coiled Intestine
         makeAnatomyMesh(
-          new THREE.TorusKnotGeometry(0.065, 0.022, 48, 8, 2, 3),
+          new THREE.TorusKnotGeometry(0.048, 0.016, 48, 8, 2, 3),
           0xfbbf24,
           'intestine',
-          { position: [-0.02, 0.27, -0.16], scale: [1.1, 0.75, 1.0] }
+          { position: [-0.01, 0.15, -0.14], scale: [1.05, 0.65, 0.95] }
         )
       );
       break;
