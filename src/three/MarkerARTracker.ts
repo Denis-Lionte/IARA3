@@ -238,35 +238,6 @@ export class MarkerARTracker {
   }
 
   /**
-   * Pushes apart any two tracked specimens whose centers are closer than `minDist`
-   * so multiple simultaneous objects never clip or overlap.
-   */
-  private enforceNonOverlap(poses: TrackedMarkerPose[]): void {
-    if (poses.length < 2) return;
-    const delta = new THREE.Vector3();
-    for (let i = 0; i < poses.length; i++) {
-      for (let j = i + 1; j < poses.length; j++) {
-        const a = poses[i];
-        const b = poses[j];
-        const minDist = 0.85 * (a.scale + b.scale);
-        delta.subVectors(b.position, a.position);
-        delta.y = 0;
-        const dist = delta.length();
-        if (dist < minDist) {
-          if (dist < 0.001) {
-            delta.set(1, 0, 0);
-          } else {
-            delta.divideScalar(dist);
-          }
-          const push = (minDist - dist) * 0.52;
-          a.position.addScaledVector(delta, -push);
-          b.position.addScaledVector(delta, push);
-        }
-      }
-    }
-  }
-
-  /**
    * Runs one multi-marker tracking frame and returns all currently visible/held poses.
    */
   public updateMulti(): TrackedMarkerPose[] {
@@ -286,7 +257,6 @@ export class MarkerARTracker {
           });
         }
       }
-      this.enforceNonOverlap(lockedPoses);
       return lockedPoses;
     }
 
@@ -379,8 +349,6 @@ export class MarkerARTracker {
         this.markerStates.delete(id);
       }
     }
-
-    this.enforceNonOverlap(activePoses);
 
     const trackedIds = activePoses.map((p) => p.markerId).sort((a, b) => a - b);
     const key = `${trackedIds.join(',')}|${this.gyroActive}`;
