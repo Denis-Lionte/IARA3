@@ -27,6 +27,7 @@ export function App() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [arActive, setArActive] = useState<boolean>(false);
   const [arTracking, setArTracking] = useState<boolean>(false);
+  const [arGyroActive, setArGyroActive] = useState<boolean>(false);
   const [arPoseLocked, setArPoseLocked] = useState<boolean>(false);
   const [arNotice, setArNotice] = useState<string | null>(null);
   const [markerModalOpen, setMarkerModalOpen] = useState<boolean>(false);
@@ -51,7 +52,10 @@ export function App() {
         if (!active) setArPoseLocked(false);
         if (message) setArNotice(message);
       },
-      onARTrackingChange: (tracking) => setArTracking(tracking)
+      onARTrackingChange: (tracking, _markerId, gyroActive) => {
+        setArTracking(tracking);
+        setArGyroActive(gyroActive);
+      }
     });
 
     viewerRef.current = viewer;
@@ -173,7 +177,9 @@ export function App() {
                 {arPoseLocked
                   ? 'Pose Locked'
                   : arTracking
-                    ? 'Marker Pinned (Stable)'
+                    ? arGyroActive
+                      ? 'Gyro + Marker Pinned (Upright)'
+                      : 'Marker Pinned (Stable)'
                     : 'Scanning for Marker Card...'}
               </span>
             </div>

@@ -19,7 +19,7 @@ export interface ViewerCallbacks {
   onLoadingChange: (loading: boolean) => void;
   onError: (msg: string | null) => void;
   onARStateChange: (active: boolean, message?: string) => void;
-  onARTrackingChange?: (tracking: boolean, markerId: number | null) => void;
+  onARTrackingChange?: (tracking: boolean, markerId: number | null, gyroActive: boolean) => void;
 }
 
 export class BiodiversityViewer {
@@ -60,8 +60,8 @@ export class BiodiversityViewer {
     this.container = container;
     this.callbacks = callbacks;
     this.markerTracker = new MarkerARTracker(videoEl, {
-      onTrackingChange: (tracking, markerId) => {
-        this.callbacks.onARTrackingChange?.(tracking, markerId);
+      onTrackingChange: (tracking, markerId, gyroActive) => {
+        this.callbacks.onARTrackingChange?.(tracking, markerId, gyroActive);
       }
     });
 
@@ -301,6 +301,7 @@ export class BiodiversityViewer {
     if (!this.markerTracker) return;
 
     try {
+      await this.markerTracker.requestGyroscopePermission();
       await this.markerTracker.start();
       this.markerARActive = true;
       this.controls.enabled = false;
@@ -336,7 +337,7 @@ export class BiodiversityViewer {
     this.camera.fov = 44;
     this.camera.updateProjectionMatrix();
     this.resetView();
-    this.callbacks.onARTrackingChange?.(false, null);
+    this.callbacks.onARTrackingChange?.(false, null, false);
     this.callbacks.onARStateChange(false);
   }
 

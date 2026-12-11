@@ -25,6 +25,10 @@ declare global {
   }
 }
 
+interface DeviceOrientationEventWithPermission extends DeviceOrientationEvent {
+  requestPermission?: () => Promise<'granted' | 'denied'>;
+}
+
 let arucoLoadPromise: Promise<void> | null = null;
 
 function loadScript(src: string): Promise<void> {
@@ -58,13 +62,42 @@ export async function ensureArucoLoaded(): Promise<void> {
   return arucoLoadPromise;
 }
 
+/**
+ * Standard Three.js DeviceOrientationControls quaternion conversion:
+ * maps (alpha, beta, gamma, screenOrientation) to world-space camera quaternion.
+ */
+function computeDeviceQuaternion(
+  alphaDeg: number,
+  betaDeg: number,
+  gammaDeg: number,
+  orientDeg: number
+): THREE.Quaternion {
+  const alpha = THREE.MathUtils.degToRad(alphaDeg);
+  const beta = THREE.MathUtils.degToRad(betaDeg);
+  const gamma = THREE.MathUtils.degToRad(gammaDeg);
+  const orient = THREE.MathUtils.degToRad(orientDeg);
+
+  const zee = new THREE.Vector3(0, 0, 1);
+  const euler = new THREE.Euler(beta, alpha, -gamma, 'YXZ');
+  const q1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5)); // -PI/2 around X
+  const q0 = new THREE.Quaternion();
+
+  const out = new THREE.Quaternion();
+  out.setFromEuler(euler);
+  out.multiply(q1);
+  out.multiply(q0.setFromAxisAngle(zee, -orient));
+  return out;
+}
+
 export interface MarkerARCallbacks {
-  onTrackingChange: (tracking: boolean, markerId: number | null) => void;
+  onTrackingChange: (tracking: boolean, markerId: number | null, gyroActive: boolean) => void;
 }
 
 /**
- * Rock-solid ArUco fiducial marker AR tracker with velocity-adaptive pose smoothing,
- * outlier rejection, 650ms occlusion hold, and manual pose lock.
+ * Rock-solid ArUco fiducial marker AR tracker with:
+ * - Proper right-handed POSIT -> Three.js rotation conversion (det = +1)
+ * - Phone gyroscope (DeviceOrientationEvent) gravity-upright alignment
+ * - Velocity-adaptive pose smoothing, outlier rejection, 650ms occlusion hold, and pose lock
  */
 export class MarkerARTracker {
   private video: HTMLVideoElement;
@@ -86,7 +119,12 @@ export class MarkerARTracker {
   private smoothedQuat = new THREE.Quaternion();
   private uprightOffset = new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.PI / 2, 0, 0));
 
-  // Marker physical size in arbitrary scene units (100 = 10cm marker -> 1.0 unit ~ 10cm)
+  // Gyroscope state
+  private gyroActive = false;
+  private deviceQuat = new THREE.Quaternion();
+  private smoothedDeviceQuat = new THREE.Quaternion();
+  private hasGyroSample = false;
+
   private readonly markerSizeUnits = 0.28;
   private readonly holdDurationMs = 650;
 
@@ -96,6 +134,38 @@ export class MarkerARTracker {
     const ctx = this.offscreenCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('2D context unavailable');
     this.offscreenCtx = ctx;
+  }
+
+  private handleDeviceOrientation = (e: DeviceOrientationEvent): void => {
+    if (e.alpha === null || e.beta === null || e.gamma === null) return;
+    const screenAngle = window.screen?.orientation?.angle ?? (window.orientation as number | undefined) ?? 0;
+    this.deviceQuat.copy(computeDeviceQuaternion(e.alpha, e.beta, e.gamma, screenAngle));
+    if (!this.hasGyroSample) {
+      this.smoothedDeviceQuat.copy(this.deviceQuat);
+      this.hasGyroSample = true;
+      this.gyroActive = true;
+    } else {
+      this.smoothedDeviceQuat.slerp(this.deviceQuat, 0.25);
+    }
+  };
+
+  /**
+   * Must be called inside a user gesture (e.g. AR Mode button click) for iOS 13+ Safari.
+   */
+  public async requestGyroscopePermission(): Promise<void> {
+    const DevOrient = window.DeviceOrientationEvent as unknown as DeviceOrientationEventWithPermission | undefined;
+    if (DevOrient && typeof DevOrient.requestPermission === 'function') {
+      try {
+        const res = await DevOrient.requestPermission();
+        if (res === 'granted') {
+          window.addEventListener('deviceorientation', this.handleDeviceOrientation);
+        }
+      } catch {
+        // Fallback gracefully to marker-only orientation if user denies gyro
+      }
+    } else if ('DeviceOrientationEvent' in window) {
+      window.addEventListener('deviceorientation', this.handleDeviceOrientation);
+    }
   }
 
   public async start(): Promise<void> {
@@ -150,6 +220,23 @@ export class MarkerARTracker {
   }
 
   /**
+   * Aligns a marker-derived quaternion so its local +Y axis matches the phone gyroscope's
+   * gravity-up vector in camera space, preserving horizontal facing/yaw from the marker.
+   */
+  private applyGyroUprightAlignment(markerQuat: THREE.Quaternion): THREE.Quaternion {
+    if (!this.gyroActive || !this.hasGyroSample) return markerQuat;
+
+    // World +Y (0, 1, 0) transformed into camera space via inverse device quaternion
+    const worldUpInCam = new THREE.Vector3(0, 1, 0)
+      .applyQuaternion(this.smoothedDeviceQuat.clone().invert())
+      .normalize();
+
+    const modelUp = new THREE.Vector3(0, 1, 0).applyQuaternion(markerQuat).normalize();
+    const alignQuat = new THREE.Quaternion().setFromUnitVectors(modelUp, worldUpInCam);
+    return alignQuat.multiply(markerQuat);
+  }
+
+  /**
    * Runs one tracking frame and updates `targetGroup` transform if active.
    * Returns whether the specimen should currently be visible.
    */
@@ -175,7 +262,6 @@ export class MarkerARTracker {
     const now = performance.now();
 
     if (markers.length > 0) {
-      // Prefer marker ID 0, otherwise take the first detected marker
       const marker = markers.find((m) => m.id === 0) ?? markers[0];
       const centeredCorners = marker.corners.map((c) => ({
         x: c.x - w / 2,
@@ -188,13 +274,15 @@ export class MarkerARTracker {
         const t = pose.bestTranslation;
 
         const rawPos = new THREE.Vector3(t[0], t[1], -t[2]);
+        // Proper C * R * C conjugation (det = +1) for Three.js right-handed camera space
         const rotMat = new THREE.Matrix4().set(
-          r[0][0], r[0][1], r[0][2], 0,
-          r[1][0], r[1][1], r[1][2], 0,
-          -r[2][0], -r[2][1], -r[2][2], 0,
+          r[0][0], r[0][1], -r[0][2], 0,
+          r[1][0], r[1][1], -r[1][2], 0,
+          -r[2][0], -r[2][1], r[2][2], 0,
           0, 0, 0, 1
         );
-        const rawQuat = new THREE.Quaternion().setFromRotationMatrix(rotMat).multiply(this.uprightOffset);
+        const markerQuat = new THREE.Quaternion().setFromRotationMatrix(rotMat).multiply(this.uprightOffset);
+        const rawQuat = this.applyGyroUprightAlignment(markerQuat);
 
         if (!this.hasValidPose) {
           this.smoothedPos.copy(rawPos);
@@ -205,12 +293,10 @@ export class MarkerARTracker {
           const posDelta = rawPos.distanceTo(this.smoothedPos);
           const angleDelta = rawQuat.angleTo(this.smoothedQuat);
 
-          // Outlier rejection: ignore single-frame wild jumps
           if ((posDelta > 0.45 || angleDelta > 1.05) && this.outlierCount < 3) {
             this.outlierCount++;
           } else {
             this.outlierCount = 0;
-            // Velocity-adaptive smoothing: rock-solid when still, responsive when moving
             let alpha = 0.08;
             if (posDelta > 0.06 || angleDelta > 0.16) {
               alpha = 0.36;
@@ -223,12 +309,8 @@ export class MarkerARTracker {
         }
 
         this.lastSeenTime = now;
-        if (this.lastMarkerId !== marker.id) {
-          this.lastMarkerId = marker.id;
-          this.callbacks.onTrackingChange(true, marker.id);
-        } else {
-          this.callbacks.onTrackingChange(true, marker.id);
-        }
+        this.lastMarkerId = marker.id;
+        this.callbacks.onTrackingChange(true, marker.id, this.gyroActive);
 
         targetGroup.position.copy(this.smoothedPos);
         targetGroup.quaternion.copy(this.smoothedQuat);
@@ -236,7 +318,6 @@ export class MarkerARTracker {
       }
     }
 
-    // Hold last smoothed pose briefly on transient occlusion/blur
     if (this.hasValidPose && now - this.lastSeenTime < this.holdDurationMs) {
       targetGroup.position.copy(this.smoothedPos);
       targetGroup.quaternion.copy(this.smoothedQuat);
@@ -245,7 +326,7 @@ export class MarkerARTracker {
 
     if (this.lastMarkerId !== null) {
       this.lastMarkerId = null;
-      this.callbacks.onTrackingChange(false, null);
+      this.callbacks.onTrackingChange(false, null, this.gyroActive);
     }
     return false;
   }
@@ -255,6 +336,9 @@ export class MarkerARTracker {
     this.poseLocked = false;
     this.hasValidPose = false;
     this.lastMarkerId = null;
+    this.gyroActive = false;
+    this.hasGyroSample = false;
+    window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
