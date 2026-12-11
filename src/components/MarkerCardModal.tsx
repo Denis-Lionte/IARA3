@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Download, Printer, X } from 'lucide-react';
-import { ensureArucoLoaded } from '../three/MarkerARTracker';
+import QRCode from 'qrcode';
 
 interface MarkerCardModalProps {
   open: boolean;
@@ -8,9 +8,9 @@ interface MarkerCardModalProps {
 }
 
 const MARKER_SPECIES = [
-  { id: 0, label: 'Sunflower (Plantae)' },
-  { id: 1, label: 'Mushroom (Fungi)' },
-  { id: 2, label: 'Common Frog (Animalia)' }
+  { id: 0, payload: 'IARA3:0', label: 'Sunflower (Plantae)' },
+  { id: 1, payload: 'IARA3:1', label: 'Mushroom (Fungi)' },
+  { id: 2, payload: 'IARA3:2', label: 'Common Frog (Animalia)' }
 ];
 
 export function MarkerCardModal({ open, onClose }: MarkerCardModalProps) {
@@ -19,14 +19,18 @@ export function MarkerCardModal({ open, onClose }: MarkerCardModalProps) {
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    ensureArucoLoaded().then(() => {
-      if (cancelled || !window.AR) return;
-      const dict = new window.AR.Dictionary('ARUCO_MIP_36h12');
-      const next: Record<number, string> = {};
-      for (const m of MARKER_SPECIES) {
-        next[m.id] = dict.generateSVG(m.id);
-      }
-      setSvgs(next);
+    Promise.all(
+      MARKER_SPECIES.map(async (m) => {
+        const svg = await QRCode.toString(m.payload, {
+          type: 'svg',
+          margin: 2,
+          errorCorrectionLevel: 'M'
+        });
+        return [m.id, svg] as const;
+      })
+    ).then((entries) => {
+      if (cancelled) return;
+      setSvgs(Object.fromEntries(entries));
     });
     return () => {
       cancelled = true;
@@ -42,26 +46,26 @@ export function MarkerCardModal({ open, onClose }: MarkerCardModalProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `iara3-marker-${id}.svg`;
+    a.download = `iara3-qr-${id}.svg`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Printable AR Marker Cards">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Printable AR QR Cards">
       <div className="marker-modal wide">
         <div className="info-header">
           <div>
-            <span className="eyebrow">Multi-Object AR Anchors (ARUCO_MIP_36h12)</span>
-            <h2>BioExplorer Marker Cards</h2>
+            <span className="eyebrow">Standard QR Anchors (Zero False Positives)</span>
+            <h2>BioExplorer QR Cards</h2>
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close marker cards">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close QR cards">
             <X size={16} />
           </button>
         </div>
 
         <p className="role-text">
-          Show one or multiple cards to your camera in <strong>AR Mode</strong>. Each card pins its species simultaneously without overlapping.
+          Show one or multiple QR cards to your camera in <strong>AR Mode</strong>. Each QR code pins its species with zero background false positives.
         </p>
 
         <div className="marker-grid">

@@ -1,7 +1,7 @@
 {
   "name": "iara3-biodiversity-ar",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,12 +11,15 @@
   },
   "dependencies": {
     "js-aruco2": "^2.0.0",
+    "jsqr": "^1.4.0",
     "lucide-react": "^0.469.0",
+    "qrcode": "^1.5.4",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "three": "^0.170.0"
   },
   "devDependencies": {
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.7",
     "@types/three": "^0.170.0",

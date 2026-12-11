@@ -191,7 +191,6 @@ export function App() {
               setArDebug(next);
               viewerRef.current?.setARDebugEnabled(next);
             }}
-            onClearARAnchors={() => viewerRef.current?.clearARAnchors()}
             onOpenCellView={handleOpenCellView}
             onOpenMarkerCard={() => setMarkerModalOpen(true)}
             onResetView={() => viewerRef.current?.resetView()}

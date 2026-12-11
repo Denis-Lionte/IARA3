@@ -408,10 +408,6 @@ export class BiodiversityViewer {
     this.markerTracker?.setDebugEnabled(enabled);
   }
 
-  public clearARAnchors(): void {
-    this.markerTracker?.clearAnchors();
-  }
-
   public async toggleAR(): Promise<void> {
     if (this.markerARActive) {
       this.stopMarkerAR();

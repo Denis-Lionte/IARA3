@@ -1,18 +1,8 @@
 import * as THREE from 'three';
+import jsQR from 'jsqr';
 
 declare global {
   interface Window {
-    AR?: {
-      Detector: new (opts?: { dictionaryName?: string }) => {
-        detect: (imageData: ImageData) => {
-          id: number;
-          corners: { x: number; y: number }[];
-        }[];
-      };
-      Dictionary: new (dicName: string) => {
-        generateSVG: (id: number) => string;
-      };
-    };
     POS?: {
       Posit: new (modelSize: number, focalLength: number) => {
         pose: (corners: { x: number; y: number }[]) => {
@@ -22,6 +12,12 @@ declare global {
         };
       };
     };
+    BarcodeDetector?: new (opts: { formats: string[] }) => {
+      detect: (source: CanvasImageSource) => Promise<{
+        rawValue: string;
+        cornerPoints: { x: number; y: number }[];
+      }[]>;
+    };
   }
 }
 
@@ -29,11 +25,11 @@ interface DeviceOrientationEventWithPermission extends DeviceOrientationEvent {
   requestPermission?: () => Promise<'granted' | 'denied'>;
 }
 
-let arucoLoadPromise: Promise<void> | null = null;
+let positLoadPromise: Promise<void> | null = null;
 
 function loadScript(src: string): Promise<void> {
   return new Promise((resolve, reject) => {
-    const existing = document.querySelector(`script[data-aruco-src="${src}"]`);
+    const existing = document.querySelector(`script[data-posit-src="${src}"]`);
     if (existing) {
       resolve();
       return;
@@ -41,25 +37,23 @@ function loadScript(src: string): Promise<void> {
     const script = document.createElement('script');
     script.src = src;
     script.async = false;
-    script.dataset.arucoSrc = src;
+    script.dataset.positSrc = src;
     script.onload = () => resolve();
     script.onerror = () => reject(new Error(`Failed to load ${src}`));
     document.head.appendChild(script);
   });
 }
 
-export async function ensureArucoLoaded(): Promise<void> {
-  if (window.AR && window.POS) return;
-  if (!arucoLoadPromise) {
+export async function ensurePositLoaded(): Promise<void> {
+  if (window.POS) return;
+  if (!positLoadPromise) {
     const base = `${import.meta.env.BASE_URL}vendor/aruco/`;
-    arucoLoadPromise = (async () => {
-      await loadScript(`${base}cv.js`);
-      await loadScript(`${base}aruco.js`);
+    positLoadPromise = (async () => {
       await loadScript(`${base}svd.js`);
       await loadScript(`${base}posit1.js`);
     })();
   }
-  return arucoLoadPromise;
+  return positLoadPromise;
 }
 
 function computeDeviceQuaternion(
@@ -92,17 +86,18 @@ export interface TrackedMarkerPose {
   scale: number;
 }
 
+interface DetectedQR {
+  id: number;
+  corners: { x: number; y: number }[];
+}
+
 interface MarkerState {
   markerId: number;
-  confirmHits: number;
-  confirmed: boolean;
   hasValidPose: boolean;
   lastSeenTime: number;
   outlierCount: number;
   smoothedPos: THREE.Vector3;
   smoothedQuat: THREE.Quaternion;
-  worldPos: THREE.Vector3;
-  worldQuat: THREE.Quaternion;
   calibratedScale: number;
 }
 
@@ -111,10 +106,10 @@ export interface MarkerARCallbacks {
 }
 
 /**
- * Multi-marker ArUco + Gyroscope World-Anchor AR tracker:
- * - Strict ID whitelist (0, 1, 2) + geometry + reprojection error + 4-frame lock-on
- * - World-space gyroscope anchoring: remembers exact 3D location even if the QR code is removed
- * - Optional Debug Canvas overlay drawing detected/rejected QR squares
+ * Zero-false-positive QR Code AR tracker:
+ * - Uses native hardware/ML `BarcodeDetector` (Android Chrome / Redmi Note 12 Pro) with `jsQR` fallback
+ * - Only accepts `IARA3:0`, `IARA3:1`, `IARA3:2` payloads
+ * - Uses `POS.Posit` for 3D pose + `DeviceOrientationEvent` gyroscope for upright alignment
  */
 export class MarkerARTracker {
   private video: HTMLVideoElement;
@@ -125,8 +120,10 @@ export class MarkerARTracker {
   private stream: MediaStream | null = null;
   private offscreenCanvas = document.createElement('canvas');
   private offscreenCtx: CanvasRenderingContext2D;
-  private detector: InstanceType<NonNullable<Window['AR']>['Detector']> | null = null;
   private posit: InstanceType<NonNullable<Window['POS']>['Posit']> | null = null;
+  private barcodeDetector: InstanceType<NonNullable<Window['BarcodeDetector']>> | null = null;
+  private detectInFlight = false;
+  private latestDetections: DetectedQR[] = [];
   private callbacks: MarkerARCallbacks;
 
   private active = false;
@@ -143,9 +140,7 @@ export class MarkerARTracker {
   private hasGyroSample = false;
 
   private readonly markerSizeUnits = 0.28;
-  private readonly confirmThreshold = 4;
-  private readonly maxPoseError = 2.4;
-  private readonly allowedIds = new Set<number>([0, 1, 2]);
+  private readonly holdDurationMs = 450;
 
   constructor(
     videoEl: HTMLVideoElement,
@@ -166,12 +161,6 @@ export class MarkerARTracker {
     if (!enabled && this.debugCtx && this.debugCanvas) {
       this.debugCtx.clearRect(0, 0, this.debugCanvas.width, this.debugCanvas.height);
     }
-  }
-
-  public clearAnchors(): void {
-    this.markerStates.clear();
-    this.lastReportedKey = '';
-    this.callbacks.onTrackingChange([], this.gyroActive);
   }
 
   private handleDeviceOrientation = (e: DeviceOrientationEvent): void => {
@@ -204,12 +193,20 @@ export class MarkerARTracker {
   }
 
   public async start(): Promise<void> {
-    await ensureArucoLoaded();
-    if (!window.AR || !window.POS) {
-      throw new Error('ArUco tracking library failed to initialize.');
+    await ensurePositLoaded();
+    if (!window.POS) {
+      throw new Error('3D Pose library failed to initialize.');
     }
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Camera access requires HTTPS or localhost in this browser.');
+    }
+
+    if (window.BarcodeDetector) {
+      try {
+        this.barcodeDetector = new window.BarcodeDetector({ formats: ['qr_code'] });
+      } catch {
+        this.barcodeDetector = null;
+      }
     }
 
     this.stream = await navigator.mediaDevices.getUserMedia({
@@ -232,12 +229,13 @@ export class MarkerARTracker {
     this.offscreenCanvas.width = detectW;
     this.offscreenCanvas.height = detectH;
 
-    this.detector = new window.AR.Detector({ dictionaryName: 'ARUCO_MIP_36h12' });
     this.posit = new window.POS.Posit(this.markerSizeUnits, detectW);
 
     this.active = true;
     this.poseLocked = false;
     this.markerStates.clear();
+    this.latestDetections = [];
+    this.detectInFlight = false;
     this.lastReportedKey = '';
   }
 
@@ -257,6 +255,52 @@ export class MarkerARTracker {
     return alignQuat.multiply(markerQuat);
   }
 
+  private parseIaraQRId(raw: string): number | null {
+    if (raw === 'IARA3:0') return 0;
+    if (raw === 'IARA3:1') return 1;
+    if (raw === 'IARA3:2') return 2;
+    return null;
+  }
+
+  private triggerAsyncBarcodeDetect(w: number, h: number): void {
+    if (!this.barcodeDetector || this.detectInFlight) return;
+    this.detectInFlight = true;
+    this.barcodeDetector
+      .detect(this.offscreenCanvas)
+      .then((codes) => {
+        const parsed: DetectedQR[] = [];
+        for (const code of codes) {
+          const id = this.parseIaraQRId(code.rawValue);
+          if (id !== null && code.cornerPoints?.length === 4) {
+            parsed.push({ id, corners: code.cornerPoints });
+          }
+        }
+        this.latestDetections = parsed;
+      })
+      .catch(() => {
+        // Fallback to jsQR if BarcodeDetector fails on a frame
+        const img = this.offscreenCtx.getImageData(0, 0, w, h);
+        this.latestDetections = this.detectWithJsQR(img, w, h);
+      })
+      .finally(() => {
+        this.detectInFlight = false;
+      });
+  }
+
+  private detectWithJsQR(imageData: ImageData, w: number, h: number): DetectedQR[] {
+    const code = jsQR(imageData.data, w, h, { inversionAttempts: 'dontInvert' });
+    if (!code) return [];
+    const id = this.parseIaraQRId(code.data);
+    if (id === null) return [];
+    const loc = code.location;
+    return [
+      {
+        id,
+        corners: [loc.topLeftCorner, loc.topRightCorner, loc.bottomRightCorner, loc.bottomLeftCorner]
+      }
+    ];
+  }
+
   private drawDebugQuad(
     corners: { x: number; y: number }[],
     detectW: number,
@@ -274,7 +318,6 @@ export class MarkerARTracker {
       this.debugCanvas.height = ch;
     }
 
-    // Match object-fit: cover mapping from detectW x detectH to cw x ch
     const scale = Math.max(cw / detectW, ch / detectH);
     const offsetX = (cw - detectW * scale) * 0.5;
     const offsetY = (ch - detectH * scale) * 0.5;
@@ -302,7 +345,7 @@ export class MarkerARTracker {
   }
 
   public updateMulti(): TrackedMarkerPose[] {
-    if (!this.active || !this.detector || !this.posit) return [];
+    if (!this.active || !this.posit) return [];
 
     const now = performance.now();
     const w = this.offscreenCanvas.width;
@@ -315,7 +358,7 @@ export class MarkerARTracker {
     if (this.poseLocked) {
       const lockedPoses: TrackedMarkerPose[] = [];
       for (const st of this.markerStates.values()) {
-        if (st.confirmed && st.hasValidPose) {
+        if (st.hasValidPose) {
           lockedPoses.push({
             markerId: st.markerId,
             position: st.smoothedPos.clone(),
@@ -327,54 +370,25 @@ export class MarkerARTracker {
       return lockedPoses;
     }
 
-    const seenConfirmedThisFrame = new Set<number>();
-
     if (this.video.readyState >= 2) {
       this.offscreenCtx.drawImage(this.video, 0, 0, w, h);
-      const imageData = this.offscreenCtx.getImageData(0, 0, w, h);
-      const markers = this.detector.detect(imageData);
 
-      const seenInFrame = new Set<number>();
-      for (const marker of markers) {
-        if (!this.allowedIds.has(marker.id)) {
-          this.drawDebugQuad(marker.corners, w, h, '#ef4444', `ID ${marker.id} (ignored)`);
-          continue;
-        }
-        if (seenInFrame.has(marker.id)) continue;
+      if (this.barcodeDetector) {
+        this.triggerAsyncBarcodeDetect(w, h);
+      } else {
+        const imageData = this.offscreenCtx.getImageData(0, 0, w, h);
+        this.latestDetections = this.detectWithJsQR(imageData, w, h);
+      }
 
+      for (const marker of this.latestDetections) {
         const c = marker.corners;
-        if (c.length !== 4) continue;
-        const sideLengths = [
-          Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y),
-          Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y),
-          Math.hypot(c[3].x - c[2].x, c[3].y - c[2].y),
-          Math.hypot(c[0].x - c[3].x, c[0].y - c[3].y)
-        ];
-        const minSide = Math.min(...sideLengths);
-        const maxSide = Math.max(...sideLengths);
-        if (minSide < 24 || maxSide < 1 || minSide / maxSide < 0.32) {
-          this.drawDebugQuad(c, w, h, '#ef4444', `#${marker.id} (size/skew)`);
-          continue;
-        }
-
         const centeredCorners = c.map((pt) => ({
           x: pt.x - w / 2,
           y: h / 2 - pt.y
         }));
 
         const pose = this.posit.pose(centeredCorners);
-        if (!pose || !pose.bestRotation || !pose.bestTranslation || pose.bestError > this.maxPoseError) {
-          this.drawDebugQuad(
-            c,
-            w,
-            h,
-            '#ef4444',
-            `#${marker.id} (err ${pose?.bestError?.toFixed(1) ?? '?'})`
-          );
-          continue;
-        }
-
-        seenInFrame.add(marker.id);
+        if (!pose || !pose.bestRotation || !pose.bestTranslation) continue;
 
         const r = pose.bestRotation;
         const t = pose.bestTranslation;
@@ -392,29 +406,14 @@ export class MarkerARTracker {
         if (!st) {
           st = {
             markerId: marker.id,
-            confirmHits: 1,
-            confirmed: false,
             hasValidPose: false,
             lastSeenTime: now,
             outlierCount: 0,
             smoothedPos: new THREE.Vector3(),
             smoothedQuat: new THREE.Quaternion(),
-            worldPos: new THREE.Vector3(),
-            worldQuat: new THREE.Quaternion(),
             calibratedScale: 0.26
           };
           this.markerStates.set(marker.id, st);
-        } else {
-          const distFromPrev = st.hasValidPose ? rawPos.distanceTo(st.smoothedPos) : 0;
-          if (!st.confirmed && distFromPrev > 0.2) {
-            st.confirmHits = 1;
-            st.hasValidPose = false;
-          } else {
-            st.confirmHits = Math.min(this.confirmThreshold + 2, st.confirmHits + 1);
-            if (st.confirmHits >= this.confirmThreshold) {
-              st.confirmed = true;
-            }
-          }
         }
 
         if (!st.hasValidPose) {
@@ -443,50 +442,23 @@ export class MarkerARTracker {
           }
         }
 
-        // Save world-space anchor using phone gyroscope so location is remembered if QR is removed
-        if (this.gyroActive && this.hasGyroSample) {
-          st.worldPos.copy(st.smoothedPos).applyQuaternion(this.smoothedDeviceQuat);
-          st.worldQuat.copy(this.smoothedDeviceQuat).multiply(st.smoothedQuat);
-        }
-
         st.lastSeenTime = now;
-        if (st.confirmed) {
-          seenConfirmedThisFrame.add(marker.id);
-          this.drawDebugQuad(c, w, h, '#22c55e', `#${marker.id} LOCKED (err ${pose.bestError.toFixed(2)})`);
-        } else {
-          this.drawDebugQuad(
-            c,
-            w,
-            h,
-            '#eab308',
-            `#${marker.id} (${st.confirmHits}/${this.confirmThreshold})`
-          );
-        }
+        this.drawDebugQuad(c, w, h, '#22c55e', `IARA3:${marker.id} (err ${pose.bestError.toFixed(2)})`);
       }
     }
 
     const activePoses: TrackedMarkerPose[] = [];
     for (const [id, st] of this.markerStates.entries()) {
-      if (!st.confirmed) {
-        if (now - st.lastSeenTime > 350) {
-          this.markerStates.delete(id);
-        }
-        continue;
+      if (st.hasValidPose && now - st.lastSeenTime < this.holdDurationMs) {
+        activePoses.push({
+          markerId: id,
+          position: st.smoothedPos.clone(),
+          quaternion: st.smoothedQuat.clone(),
+          scale: st.calibratedScale
+        });
+      } else if (now - st.lastSeenTime >= this.holdDurationMs) {
+        this.markerStates.delete(id);
       }
-
-      // If QR was removed, reconstruct camera-space pose from remembered world anchor + live gyro
-      if (!seenConfirmedThisFrame.has(id) && this.gyroActive && this.hasGyroSample) {
-        const invCam = this.smoothedDeviceQuat.clone().invert();
-        st.smoothedPos.copy(st.worldPos).applyQuaternion(invCam);
-        st.smoothedQuat.copy(invCam).multiply(st.worldQuat);
-      }
-
-      activePoses.push({
-        markerId: id,
-        position: st.smoothedPos.clone(),
-        quaternion: st.smoothedQuat.clone(),
-        scale: st.calibratedScale
-      });
     }
 
     const trackedIds = activePoses.map((p) => p.markerId).sort((a, b) => a - b);
@@ -503,6 +475,8 @@ export class MarkerARTracker {
     this.active = false;
     this.poseLocked = false;
     this.markerStates.clear();
+    this.latestDetections = [];
+    this.detectInFlight = false;
     this.gyroActive = false;
     this.hasGyroSample = false;
     this.lastReportedKey = '';

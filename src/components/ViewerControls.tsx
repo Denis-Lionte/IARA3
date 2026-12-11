@@ -1,4 +1,4 @@
-import { ArrowLeft, Bug, Camera, Eye, EyeOff, Layers, Lock, Microscope, QrCode, RotateCcw, Scissors, Trash2, Unlock } from 'lucide-react';
+import { ArrowLeft, Bug, Camera, Eye, EyeOff, Layers, Lock, Microscope, QrCode, RotateCcw, Scissors, Unlock } from 'lucide-react';
 import { SceneMode, ViewMode } from '../types/species';
 
 interface ViewerControlsProps {
@@ -15,7 +15,6 @@ interface ViewerControlsProps {
   onToggleAR: () => void;
   onToggleARLock: () => void;
   onToggleARDebug: () => void;
-  onClearARAnchors: () => void;
   onOpenCellView: () => void;
   onOpenMarkerCard: () => void;
   onResetView: () => void;
@@ -36,7 +35,6 @@ export function ViewerControls({
   onToggleAR,
   onToggleARLock,
   onToggleARDebug,
-  onClearARAnchors,
   onOpenCellView,
   onOpenMarkerCard,
   onResetView,
@@ -152,15 +150,6 @@ export function ViewerControls({
             >
               <Bug size={16} />
               <span>Debug</span>
-            </button>
-            <button
-              type="button"
-              className="ctrl-btn"
-              onClick={onClearARAnchors}
-              title="Clear remembered AR locations"
-            >
-              <Trash2 size={16} />
-              <span>Clear</span>
             </button>
           </>
         )}
