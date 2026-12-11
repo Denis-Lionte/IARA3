@@ -101,6 +101,8 @@ interface MarkerState {
   outlierCount: number;
   smoothedPos: THREE.Vector3;
   smoothedQuat: THREE.Quaternion;
+  worldPos: THREE.Vector3;
+  worldQuat: THREE.Quaternion;
   calibratedScale: number;
 }
 
@@ -109,14 +111,17 @@ export interface MarkerARCallbacks {
 }
 
 /**
- * Multi-marker ArUco AR tracker with:
- * - Independent per-marker pose smoothing, outlier rejection, and distance-based scale calibration
- * - Phone gyroscope (DeviceOrientationEvent) gravity-upright alignment
- * - Non-overlapping spatial separation when multiple QR/ArUco markers are close together
- * - 650ms occlusion hold and manual pose lock
+ * Multi-marker ArUco + Gyroscope World-Anchor AR tracker:
+ * - Strict ID whitelist (0, 1, 2) + geometry + reprojection error + 4-frame lock-on
+ * - World-space gyroscope anchoring: remembers exact 3D location even if the QR code is removed
+ * - Optional Debug Canvas overlay drawing detected/rejected QR squares
  */
 export class MarkerARTracker {
   private video: HTMLVideoElement;
+  private debugCanvas: HTMLCanvasElement | null;
+  private debugCtx: CanvasRenderingContext2D | null = null;
+  private debugEnabled = false;
+
   private stream: MediaStream | null = null;
   private offscreenCanvas = document.createElement('canvas');
   private offscreenCtx: CanvasRenderingContext2D;
@@ -138,16 +143,35 @@ export class MarkerARTracker {
   private hasGyroSample = false;
 
   private readonly markerSizeUnits = 0.28;
-  private readonly holdDurationMs = 1800;
-  private readonly confirmThreshold = 3;
+  private readonly confirmThreshold = 4;
+  private readonly maxPoseError = 2.4;
   private readonly allowedIds = new Set<number>([0, 1, 2]);
 
-  constructor(videoEl: HTMLVideoElement, callbacks: MarkerARCallbacks) {
+  constructor(
+    videoEl: HTMLVideoElement,
+    debugCanvas: HTMLCanvasElement | null,
+    callbacks: MarkerARCallbacks
+  ) {
     this.video = videoEl;
+    this.debugCanvas = debugCanvas;
+    this.debugCtx = debugCanvas ? debugCanvas.getContext('2d') : null;
     this.callbacks = callbacks;
     const ctx = this.offscreenCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) throw new Error('2D context unavailable');
     this.offscreenCtx = ctx;
+  }
+
+  public setDebugEnabled(enabled: boolean): void {
+    this.debugEnabled = enabled;
+    if (!enabled && this.debugCtx && this.debugCanvas) {
+      this.debugCtx.clearRect(0, 0, this.debugCanvas.width, this.debugCanvas.height);
+    }
+  }
+
+  public clearAnchors(): void {
+    this.markerStates.clear();
+    this.lastReportedKey = '';
+    this.callbacks.onTrackingChange([], this.gyroActive);
   }
 
   private handleDeviceOrientation = (e: DeviceOrientationEvent): void => {
@@ -159,7 +183,7 @@ export class MarkerARTracker {
       this.hasGyroSample = true;
       this.gyroActive = true;
     } else {
-      this.smoothedDeviceQuat.slerp(this.deviceQuat, 0.25);
+      this.smoothedDeviceQuat.slerp(this.deviceQuat, 0.28);
     }
   };
 
@@ -221,14 +245,6 @@ export class MarkerARTracker {
     this.poseLocked = locked;
   }
 
-  public isPoseLocked(): boolean {
-    return this.poseLocked;
-  }
-
-  public isActive(): boolean {
-    return this.active;
-  }
-
   private applyGyroUprightAlignment(markerQuat: THREE.Quaternion): THREE.Quaternion {
     if (!this.gyroActive || !this.hasGyroSample) return markerQuat;
 
@@ -241,13 +257,60 @@ export class MarkerARTracker {
     return alignQuat.multiply(markerQuat);
   }
 
-  /**
-   * Runs one multi-marker tracking frame and returns all currently visible/held poses.
-   */
+  private drawDebugQuad(
+    corners: { x: number; y: number }[],
+    detectW: number,
+    detectH: number,
+    color: string,
+    label: string
+  ): void {
+    if (!this.debugEnabled || !this.debugCtx || !this.debugCanvas || corners.length !== 4) return;
+    const cw = this.debugCanvas.clientWidth;
+    const ch = this.debugCanvas.clientHeight;
+    if (!cw || !ch) return;
+
+    if (this.debugCanvas.width !== cw || this.debugCanvas.height !== ch) {
+      this.debugCanvas.width = cw;
+      this.debugCanvas.height = ch;
+    }
+
+    // Match object-fit: cover mapping from detectW x detectH to cw x ch
+    const scale = Math.max(cw / detectW, ch / detectH);
+    const offsetX = (cw - detectW * scale) * 0.5;
+    const offsetY = (ch - detectH * scale) * 0.5;
+
+    const ctx = this.debugCtx;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    corners.forEach((pt, idx) => {
+      const sx = pt.x * scale + offsetX;
+      const sy = pt.y * scale + offsetY;
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.closePath();
+    ctx.stroke();
+
+    const lx = corners[0].x * scale + offsetX;
+    const ly = corners[0].y * scale + offsetY - 8;
+    ctx.fillStyle = 'rgba(2, 6, 23, 0.8)';
+    ctx.fillRect(lx - 2, ly - 13, ctx.measureText(label).width + 10, 16);
+    ctx.fillStyle = color;
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(label, lx + 3, ly - 1);
+  }
+
   public updateMulti(): TrackedMarkerPose[] {
     if (!this.active || !this.detector || !this.posit) return [];
 
     const now = performance.now();
+    const w = this.offscreenCanvas.width;
+    const h = this.offscreenCanvas.height;
+
+    if (this.debugEnabled && this.debugCtx && this.debugCanvas) {
+      this.debugCtx.clearRect(0, 0, this.debugCanvas.width, this.debugCanvas.height);
+    }
 
     if (this.poseLocked) {
       const lockedPoses: TrackedMarkerPose[] = [];
@@ -264,19 +327,21 @@ export class MarkerARTracker {
       return lockedPoses;
     }
 
+    const seenConfirmedThisFrame = new Set<number>();
+
     if (this.video.readyState >= 2) {
-      const w = this.offscreenCanvas.width;
-      const h = this.offscreenCanvas.height;
       this.offscreenCtx.drawImage(this.video, 0, 0, w, h);
       const imageData = this.offscreenCtx.getImageData(0, 0, w, h);
       const markers = this.detector.detect(imageData);
 
-      // Deduplicate by marker ID and filter out non-BioExplorer IDs & degenerate shapes
       const seenInFrame = new Set<number>();
       for (const marker of markers) {
-        if (!this.allowedIds.has(marker.id) || seenInFrame.has(marker.id)) continue;
+        if (!this.allowedIds.has(marker.id)) {
+          this.drawDebugQuad(marker.corners, w, h, '#ef4444', `ID ${marker.id} (ignored)`);
+          continue;
+        }
+        if (seenInFrame.has(marker.id)) continue;
 
-        // Geometric sanity check: reject tiny noise or extreme slivers
         const c = marker.corners;
         if (c.length !== 4) continue;
         const sideLengths = [
@@ -287,9 +352,10 @@ export class MarkerARTracker {
         ];
         const minSide = Math.min(...sideLengths);
         const maxSide = Math.max(...sideLengths);
-        if (minSide < 22 || maxSide < 1 || minSide / maxSide < 0.28) continue;
-
-        seenInFrame.add(marker.id);
+        if (minSide < 24 || maxSide < 1 || minSide / maxSide < 0.32) {
+          this.drawDebugQuad(c, w, h, '#ef4444', `#${marker.id} (size/skew)`);
+          continue;
+        }
 
         const centeredCorners = c.map((pt) => ({
           x: pt.x - w / 2,
@@ -297,7 +363,18 @@ export class MarkerARTracker {
         }));
 
         const pose = this.posit.pose(centeredCorners);
-        if (!pose || !pose.bestRotation || !pose.bestTranslation || pose.bestError > 3.5) continue;
+        if (!pose || !pose.bestRotation || !pose.bestTranslation || pose.bestError > this.maxPoseError) {
+          this.drawDebugQuad(
+            c,
+            w,
+            h,
+            '#ef4444',
+            `#${marker.id} (err ${pose?.bestError?.toFixed(1) ?? '?'})`
+          );
+          continue;
+        }
+
+        seenInFrame.add(marker.id);
 
         const r = pose.bestRotation;
         const t = pose.bestTranslation;
@@ -322,13 +399,21 @@ export class MarkerARTracker {
             outlierCount: 0,
             smoothedPos: new THREE.Vector3(),
             smoothedQuat: new THREE.Quaternion(),
+            worldPos: new THREE.Vector3(),
+            worldQuat: new THREE.Quaternion(),
             calibratedScale: 0.26
           };
           this.markerStates.set(marker.id, st);
         } else {
-          st.confirmHits = Math.min(this.confirmThreshold + 2, st.confirmHits + 1);
-          if (st.confirmHits >= this.confirmThreshold) {
-            st.confirmed = true;
+          const distFromPrev = st.hasValidPose ? rawPos.distanceTo(st.smoothedPos) : 0;
+          if (!st.confirmed && distFromPrev > 0.2) {
+            st.confirmHits = 1;
+            st.hasValidPose = false;
+          } else {
+            st.confirmHits = Math.min(this.confirmThreshold + 2, st.confirmHits + 1);
+            if (st.confirmHits >= this.confirmThreshold) {
+              st.confirmed = true;
+            }
           }
         }
 
@@ -343,7 +428,6 @@ export class MarkerARTracker {
           const posDelta = rawPos.distanceTo(st.smoothedPos);
           const angleDelta = rawQuat.angleTo(st.smoothedQuat);
 
-          // Once locked on (confirmed), reject large sudden jumps from transient noise
           if ((posDelta > 0.35 || angleDelta > 0.9) && st.outlierCount < 4) {
             st.outlierCount++;
           } else {
@@ -358,23 +442,51 @@ export class MarkerARTracker {
             st.smoothedQuat.slerp(rawQuat, alpha);
           }
         }
+
+        // Save world-space anchor using phone gyroscope so location is remembered if QR is removed
+        if (this.gyroActive && this.hasGyroSample) {
+          st.worldPos.copy(st.smoothedPos).applyQuaternion(this.smoothedDeviceQuat);
+          st.worldQuat.copy(this.smoothedDeviceQuat).multiply(st.smoothedQuat);
+        }
+
         st.lastSeenTime = now;
+        if (st.confirmed) {
+          seenConfirmedThisFrame.add(marker.id);
+          this.drawDebugQuad(c, w, h, '#22c55e', `#${marker.id} LOCKED (err ${pose.bestError.toFixed(2)})`);
+        } else {
+          this.drawDebugQuad(
+            c,
+            w,
+            h,
+            '#eab308',
+            `#${marker.id} (${st.confirmHits}/${this.confirmThreshold})`
+          );
+        }
       }
     }
 
     const activePoses: TrackedMarkerPose[] = [];
     for (const [id, st] of this.markerStates.entries()) {
-      const ttl = st.confirmed ? this.holdDurationMs : 300;
-      if (st.confirmed && st.hasValidPose && now - st.lastSeenTime < ttl) {
-        activePoses.push({
-          markerId: id,
-          position: st.smoothedPos.clone(),
-          quaternion: st.smoothedQuat.clone(),
-          scale: st.calibratedScale
-        });
-      } else if (now - st.lastSeenTime >= ttl) {
-        this.markerStates.delete(id);
+      if (!st.confirmed) {
+        if (now - st.lastSeenTime > 350) {
+          this.markerStates.delete(id);
+        }
+        continue;
       }
+
+      // If QR was removed, reconstruct camera-space pose from remembered world anchor + live gyro
+      if (!seenConfirmedThisFrame.has(id) && this.gyroActive && this.hasGyroSample) {
+        const invCam = this.smoothedDeviceQuat.clone().invert();
+        st.smoothedPos.copy(st.worldPos).applyQuaternion(invCam);
+        st.smoothedQuat.copy(invCam).multiply(st.worldQuat);
+      }
+
+      activePoses.push({
+        markerId: id,
+        position: st.smoothedPos.clone(),
+        quaternion: st.smoothedQuat.clone(),
+        scale: st.calibratedScale
+      });
     }
 
     const trackedIds = activePoses.map((p) => p.markerId).sort((a, b) => a - b);
@@ -394,6 +506,9 @@ export class MarkerARTracker {
     this.gyroActive = false;
     this.hasGyroSample = false;
     this.lastReportedKey = '';
+    if (this.debugCtx && this.debugCanvas) {
+      this.debugCtx.clearRect(0, 0, this.debugCanvas.width, this.debugCanvas.height);
+    }
     window.removeEventListener('deviceorientation', this.handleDeviceOrientation);
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());

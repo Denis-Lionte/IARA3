@@ -13,6 +13,7 @@ const SPECIES_LIST = speciesData as unknown as SpeciesEntry[];
 export function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const debugCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const viewerRef = useRef<BiodiversityViewer | null>(null);
   const tappedSwitchRef = useRef<boolean>(false);
 
@@ -30,6 +31,7 @@ export function App() {
   const [arTrackedIds, setArTrackedIds] = useState<number[]>([]);
   const [arGyroActive, setArGyroActive] = useState<boolean>(false);
   const [arPoseLocked, setArPoseLocked] = useState<boolean>(false);
+  const [arDebug, setArDebug] = useState<boolean>(false);
   const [arNotice, setArNotice] = useState<string | null>(null);
   const [markerModalOpen, setMarkerModalOpen] = useState<boolean>(false);
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
@@ -45,7 +47,7 @@ export function App() {
   useEffect(() => {
     if (!viewportRef.current || !videoRef.current) return;
 
-    const viewer = new BiodiversityViewer(viewportRef.current, videoRef.current, {
+    const viewer = new BiodiversityViewer(viewportRef.current, videoRef.current, debugCanvasRef.current, {
       onHotspotsProjected: (pins) => setProjectedPins(pins),
       onLoadingChange: (isLoading) => setLoading(isLoading),
       onError: (msg) => setErrorMsg(msg),
@@ -174,6 +176,7 @@ export function App() {
             showPins={showPins}
             arActive={arActive}
             arPoseLocked={arPoseLocked}
+            arDebug={arDebug}
             onViewModeChange={handleViewModeChange}
             onCutawayAmountChange={handleCutawayChange}
             onTogglePins={() => setShowPins((v) => !v)}
@@ -183,6 +186,12 @@ export function App() {
               setArPoseLocked(next);
               viewerRef.current?.setARPoseLocked(next);
             }}
+            onToggleARDebug={() => {
+              const next = !arDebug;
+              setArDebug(next);
+              viewerRef.current?.setARDebugEnabled(next);
+            }}
+            onClearARAnchors={() => viewerRef.current?.clearARAnchors()}
             onOpenCellView={handleOpenCellView}
             onOpenMarkerCard={() => setMarkerModalOpen(true)}
             onResetView={() => viewerRef.current?.resetView()}
@@ -196,6 +205,10 @@ export function App() {
             className={`ar-camera-feed ${arActive ? 'visible' : ''}`}
             playsInline
             muted
+          />
+          <canvas
+            ref={debugCanvasRef}
+            className={`ar-debug-canvas ${arActive && arDebug ? 'visible' : ''}`}
           />
           <div ref={viewportRef} className="three-canvas-host" />
           <HotspotOverlay

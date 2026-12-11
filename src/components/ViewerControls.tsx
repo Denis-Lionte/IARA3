@@ -1,4 +1,4 @@
-import { ArrowLeft, Camera, Eye, EyeOff, Layers, Lock, Microscope, QrCode, RotateCcw, Scissors, Unlock } from 'lucide-react';
+import { ArrowLeft, Bug, Camera, Eye, EyeOff, Layers, Lock, Microscope, QrCode, RotateCcw, Scissors, Trash2, Unlock } from 'lucide-react';
 import { SceneMode, ViewMode } from '../types/species';
 
 interface ViewerControlsProps {
@@ -8,11 +8,14 @@ interface ViewerControlsProps {
   showPins: boolean;
   arActive: boolean;
   arPoseLocked: boolean;
+  arDebug: boolean;
   onViewModeChange: (mode: ViewMode) => void;
   onCutawayAmountChange: (val: number) => void;
   onTogglePins: () => void;
   onToggleAR: () => void;
   onToggleARLock: () => void;
+  onToggleARDebug: () => void;
+  onClearARAnchors: () => void;
   onOpenCellView: () => void;
   onOpenMarkerCard: () => void;
   onResetView: () => void;
@@ -26,11 +29,14 @@ export function ViewerControls({
   showPins,
   arActive,
   arPoseLocked,
+  arDebug,
   onViewModeChange,
   onCutawayAmountChange,
   onTogglePins,
   onToggleAR,
   onToggleARLock,
+  onToggleARDebug,
+  onClearARAnchors,
   onOpenCellView,
   onOpenMarkerCard,
   onResetView,
@@ -128,15 +134,35 @@ export function ViewerControls({
         </button>
 
         {arActive && (
-          <button
-            type="button"
-            className={`ctrl-btn ${arPoseLocked ? 'active' : ''}`}
-            onClick={onToggleARLock}
-            title="Freeze or unfreeze pinned 3D model"
-          >
-            {arPoseLocked ? <Lock size={16} /> : <Unlock size={16} />}
-            <span>{arPoseLocked ? 'Locked' : 'Lock Pin'}</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className={`ctrl-btn ${arPoseLocked ? 'active' : ''}`}
+              onClick={onToggleARLock}
+              title="Freeze or unfreeze pinned 3D model"
+            >
+              {arPoseLocked ? <Lock size={16} /> : <Unlock size={16} />}
+              <span>{arPoseLocked ? 'Locked' : 'Lock Pin'}</span>
+            </button>
+            <button
+              type="button"
+              className={`ctrl-btn ${arDebug ? 'active' : ''}`}
+              onClick={onToggleARDebug}
+              title="Draw QR detection squares"
+            >
+              <Bug size={16} />
+              <span>Debug</span>
+            </button>
+            <button
+              type="button"
+              className="ctrl-btn"
+              onClick={onClearARAnchors}
+              title="Clear remembered AR locations"
+            >
+              <Trash2 size={16} />
+              <span>Clear</span>
+            </button>
+          </>
         )}
 
         <button

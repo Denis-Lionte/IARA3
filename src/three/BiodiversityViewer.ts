@@ -69,10 +69,15 @@ export class BiodiversityViewer {
   private markerARActive = false;
   private disposed = false;
 
-  constructor(container: HTMLElement, videoEl: HTMLVideoElement, callbacks: ViewerCallbacks) {
+  constructor(
+    container: HTMLElement,
+    videoEl: HTMLVideoElement,
+    debugCanvas: HTMLCanvasElement | null,
+    callbacks: ViewerCallbacks
+  ) {
     this.container = container;
     this.callbacks = callbacks;
-    this.markerTracker = new MarkerARTracker(videoEl, {
+    this.markerTracker = new MarkerARTracker(videoEl, debugCanvas, {
       onTrackingChange: (trackedIds, gyroActive) => {
         this.callbacks.onARTrackingChange?.(trackedIds, gyroActive);
       }
@@ -397,6 +402,14 @@ export class BiodiversityViewer {
 
   public setARPoseLocked(locked: boolean): void {
     this.markerTracker?.setPoseLocked(locked);
+  }
+
+  public setARDebugEnabled(enabled: boolean): void {
+    this.markerTracker?.setDebugEnabled(enabled);
+  }
+
+  public clearARAnchors(): void {
+    this.markerTracker?.clearAnchors();
   }
 
   public async toggleAR(): Promise<void> {
