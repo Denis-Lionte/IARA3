@@ -558,10 +558,7 @@ export class BiodiversityViewer {
       }
       const assignedSpecies = new Set<string>();
       for (const pose of poses) {
-        const sp =
-          this.speciesCatalog[pose.markerId] ??
-          this.currentSpecies ??
-          this.speciesCatalog[0];
+        const sp = this.speciesCatalog[pose.markerId];
         if (!sp || assignedSpecies.has(sp.id)) continue;
         assignedSpecies.add(sp.id);
         const asm = this.arAssemblies.get(sp.id);

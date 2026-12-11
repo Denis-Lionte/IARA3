@@ -94,6 +94,8 @@ export interface TrackedMarkerPose {
 
 interface MarkerState {
   markerId: number;
+  confirmHits: number;
+  confirmed: boolean;
   hasValidPose: boolean;
   lastSeenTime: number;
   outlierCount: number;
@@ -136,7 +138,9 @@ export class MarkerARTracker {
   private hasGyroSample = false;
 
   private readonly markerSizeUnits = 0.28;
-  private readonly holdDurationMs = 650;
+  private readonly holdDurationMs = 1800;
+  private readonly confirmThreshold = 3;
+  private readonly allowedIds = new Set<number>([0, 1, 2]);
 
   constructor(videoEl: HTMLVideoElement, callbacks: MarkerARCallbacks) {
     this.video = videoEl;
@@ -248,7 +252,7 @@ export class MarkerARTracker {
     if (this.poseLocked) {
       const lockedPoses: TrackedMarkerPose[] = [];
       for (const st of this.markerStates.values()) {
-        if (st.hasValidPose) {
+        if (st.confirmed && st.hasValidPose) {
           lockedPoses.push({
             markerId: st.markerId,
             position: st.smoothedPos.clone(),
@@ -267,19 +271,33 @@ export class MarkerARTracker {
       const imageData = this.offscreenCtx.getImageData(0, 0, w, h);
       const markers = this.detector.detect(imageData);
 
-      // Deduplicate by marker ID in case of duplicate detections
+      // Deduplicate by marker ID and filter out non-BioExplorer IDs & degenerate shapes
       const seenInFrame = new Set<number>();
       for (const marker of markers) {
-        if (seenInFrame.has(marker.id)) continue;
+        if (!this.allowedIds.has(marker.id) || seenInFrame.has(marker.id)) continue;
+
+        // Geometric sanity check: reject tiny noise or extreme slivers
+        const c = marker.corners;
+        if (c.length !== 4) continue;
+        const sideLengths = [
+          Math.hypot(c[1].x - c[0].x, c[1].y - c[0].y),
+          Math.hypot(c[2].x - c[1].x, c[2].y - c[1].y),
+          Math.hypot(c[3].x - c[2].x, c[3].y - c[2].y),
+          Math.hypot(c[0].x - c[3].x, c[0].y - c[3].y)
+        ];
+        const minSide = Math.min(...sideLengths);
+        const maxSide = Math.max(...sideLengths);
+        if (minSide < 22 || maxSide < 1 || minSide / maxSide < 0.28) continue;
+
         seenInFrame.add(marker.id);
 
-        const centeredCorners = marker.corners.map((c) => ({
-          x: c.x - w / 2,
-          y: h / 2 - c.y
+        const centeredCorners = c.map((pt) => ({
+          x: pt.x - w / 2,
+          y: h / 2 - pt.y
         }));
 
         const pose = this.posit.pose(centeredCorners);
-        if (!pose || !pose.bestRotation || !pose.bestTranslation) continue;
+        if (!pose || !pose.bestRotation || !pose.bestTranslation || pose.bestError > 3.5) continue;
 
         const r = pose.bestRotation;
         const t = pose.bestTranslation;
@@ -297,6 +315,8 @@ export class MarkerARTracker {
         if (!st) {
           st = {
             markerId: marker.id,
+            confirmHits: 1,
+            confirmed: false,
             hasValidPose: false,
             lastSeenTime: now,
             outlierCount: 0,
@@ -305,6 +325,11 @@ export class MarkerARTracker {
             calibratedScale: 0.26
           };
           this.markerStates.set(marker.id, st);
+        } else {
+          st.confirmHits = Math.min(this.confirmThreshold + 2, st.confirmHits + 1);
+          if (st.confirmHits >= this.confirmThreshold) {
+            st.confirmed = true;
+          }
         }
 
         if (!st.hasValidPose) {
@@ -318,15 +343,16 @@ export class MarkerARTracker {
           const posDelta = rawPos.distanceTo(st.smoothedPos);
           const angleDelta = rawQuat.angleTo(st.smoothedQuat);
 
-          if ((posDelta > 0.45 || angleDelta > 1.05) && st.outlierCount < 3) {
+          // Once locked on (confirmed), reject large sudden jumps from transient noise
+          if ((posDelta > 0.35 || angleDelta > 0.9) && st.outlierCount < 4) {
             st.outlierCount++;
           } else {
             st.outlierCount = 0;
             let alpha = 0.08;
             if (posDelta > 0.06 || angleDelta > 0.16) {
-              alpha = 0.36;
+              alpha = 0.34;
             } else if (posDelta > 0.018 || angleDelta > 0.045) {
-              alpha = 0.16;
+              alpha = 0.15;
             }
             st.smoothedPos.lerp(rawPos, alpha);
             st.smoothedQuat.slerp(rawQuat, alpha);
@@ -338,14 +364,15 @@ export class MarkerARTracker {
 
     const activePoses: TrackedMarkerPose[] = [];
     for (const [id, st] of this.markerStates.entries()) {
-      if (st.hasValidPose && now - st.lastSeenTime < this.holdDurationMs) {
+      const ttl = st.confirmed ? this.holdDurationMs : 300;
+      if (st.confirmed && st.hasValidPose && now - st.lastSeenTime < ttl) {
         activePoses.push({
           markerId: id,
           position: st.smoothedPos.clone(),
           quaternion: st.smoothedQuat.clone(),
           scale: st.calibratedScale
         });
-      } else if (now - st.lastSeenTime >= this.holdDurationMs) {
+      } else if (now - st.lastSeenTime >= ttl) {
         this.markerStates.delete(id);
       }
     }
